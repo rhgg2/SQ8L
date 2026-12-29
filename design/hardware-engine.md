@@ -60,6 +60,10 @@
 
 1. The OS enables 24 oscillators. The three oscillators of voice *v*, counted from 0, have the adjacent slots 3*v*, 3*v* + 1 and 3*v* + 2.
 
+1. The wave ROM has four chips of 64 KB. Bit 6 of an oscillator's table register selects between the lower and upper pair, and bit 7 of a control register selects within the pair.
+
+1. The board latches the second of these, so that it takes effect one slot late: a slot uses bit 7 of the control register of the slot before it, and the first slot of a frame uses that of the last. The firmware writes the bit a slot ahead to suit.
+
 1. A write takes effect at the first slot of its oscillator after the time of the write.
 
 1. The volume multiplication follows a curve with three regions. Low register values give a small inverted leak, values near 22 give a null, and higher values rise slightly faster than linearly.
@@ -70,9 +74,13 @@
 
 1. The capacitor is 0.01 µF, fed through 620 Ω and the resistance of the multiplexer switch. The time constant is thus at least 6.2 µs, while each oscillator is connected for at most one 1 µs slot in a frame.
 
-1. The oscillators of a voice are therefore mixed by successive partial charging. The hold voltage moves a fraction of the way towards each oscillator's level in turn, and stays constant while other voices are serviced.
+1. The oscillators of a voice are therefore mixed by successive partial charging. The hold voltage moves a fraction of the way towards each oscillator's level in turn.
 
-1. This gives a lowpass response whose strength depends on how many slots of a frame the voice channel receives, and an uneven weighting of oscillators by their order in the frame.
+1. While the other voices are serviced, the capacitor drains through the filter's input, which is 4.5 kΩ to ground. In the 23 µs until its next slot the hold voltage falls to 0.6 of its value.
+
+1. This gives a gentle lowpass response. With 100 Ω in the switch, and the strobe active for whole slots, the loss is 2.2 dB at 5 kHz and 5.7 dB at 10 kHz.
+
+1. It also weights the oscillators by their order. The first of a voice is 2.1 dB quieter than the third, and the second 1.1 dB quieter.
 
 ## Control voltages
 
@@ -138,6 +146,8 @@
 
 1. The sound half runs at rates chosen for the circuit, and is band-limited down to the host's rate.
 
+1. The **reference renderer**, in `oracle/sound/`, computes the whole sound half at the slot rate, and far more slowly than real time. The sound half of the plugin is tested against it.
+
 1. The DOC and the hold stage run at the slot rate or an exact equivalent. The **engine rate** is the rate at which the voice circuits and output stage are solved.
 
 1. The engine rate is high enough for the images of the DOC's frame rate, and the products of saturation, to be computed and then removed by the final band-limiting filter.
@@ -159,8 +169,11 @@
    |---|---|---|
    | master clock, slot length | derived | digital schematic |
    | slots of each voice, steps in a pass | derived | OS ROM |
+   | selection of wave ROM chips | derived | OS ROM and wave ROMs |
    | DOC volume curve | borrowed | Apple IIgs measurements, in MAME |
    | hold stage values | derived | analog schematic |
+   | filter input resistance | published | CEM3379 data sheet |
+   | multiplexer switch resistance | guessed | |
    | control voltage networks | derived | analog schematic |
    | cutoff law | published | CEM3379 data sheet |
    | transconductor in each stage | guessed | patent for the related CEM3372 |
@@ -228,17 +241,17 @@
 1. How linear is the DOC's 8-bit converter?
 1. What does the output do between slots, and during memory refresh?
 1. How exactly do sync and AM behave when the oscillators involved are in the order which the OS uses?
-1. What is the cause of SQ8L's *AM bug*, and does it arise from the wave ROM bank latch on the schematic?
+1. Does SQ8L's *AM bug* arise from the late latch of the wave ROM selection?
 
 ### The hold stage
 
 1. For how much of a slot is the channel strobe active?
 1. What is the resistance of the 4051 switch, and does it vary with signal enough to distort?
 1. How much charge leaks between neighbouring voices, and is this the crosstalk owners describe?
-1. Does the hold voltage droop into the filter's input between frames?
+1. The filter's input resistance varies by 25% between chips, which moves the loss at 10 kHz between 4.9 and 6.5 dB. Does each voice get its own?
 1. Is SQ8L's *muffle* shelf an approximation to this stage?
-1. Is the result too dull? If so, which of our assumptions about timing is wrong?
-1. Do unequal oscillator weights show up in recordings?
+1. Is the treble lift in the output stage there to make good the loss in this one?
+1. Do the unequal weights show up in recordings? The same wave at the same level on oscillator 1 and then on oscillator 3 would tell, and the difference also gives the length of the strobe: 2.1 dB for whole slots, and 1.1 dB for half slots.
 
 ### Control voltages
 
@@ -259,6 +272,7 @@
 1. How do the input levels of the ESQ-1 and SQ-80 differ, and is that why the ESQ-1 is said to have more punch?
 1. Is SQ8L's compression at the top of the range a property of the chip driven past its rating, or of how it was measured?
 1. What are the pan curves, and how do the two sides sum at the centre?
+1. What is the amplifier's gain just above 0.2 V? The data sheet has it linear from *about* −20 dB there to 0 dB at 5 V, and we take this literally. However, such a line reaches zero only at −0.33 V. A line through zero at 0 V would make the level at 0.35 V 5 dB lower, and quiet releases shorter.
 1. Does the amplifier leak when closed, and does the control voltage thump?
 1. How far does cutoff drift with temperature?
 1. Does the tuning line through 160 kΩ mean that the OS calibrates each filter at power-up?
@@ -291,6 +305,8 @@
 
 ### Evidence
 
+1. Where the reference renderer and SQ8L differ, which is right? They were compared on the phrase of `oracle/sound/play.py` for the OS's first eight programs, by the level of each octave relative to the total, in the held chord without its first 0.1 s. Most programs agree to about 3 dB in every octave. The reference renderer has FLOON 5 to 13 dB darker above 1 kHz, CLIOPE 7 dB weaker from 4 to 8 kHz, and MALLET 4 to 5 dB stronger from 250 Hz to 2 kHz.
+1. Releases differ too. In BELTOM, HAUNT, SQ-BRS, FLOON and CLIOPE the last note of the phrase falls 11 to 26 dB less in 0.8 s than in SQ8L. How much of this is the amplifier's control curve?
 1. Which recordings of a real SQ-80 can we find, with a known program and notes, and no effects?
 1. Chris Hülsbeck made a direct comparison of an SQ-80 and SQ8L. Can its programs be identified?
 1. Would the owners mentioned on upstream issue 41, or Rainer Buchty himself, help with measurements?

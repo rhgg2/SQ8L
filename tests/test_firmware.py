@@ -11,7 +11,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle" / "firmware"))
 from firmware import MASTER_CLOCK, MIDI, MOD_WHEEL, Sq80, load_library
 
-PITCH, VOLUME, CONTROL, ENABLE, CONVERTER = 0x00, 0x40, 0xa0, 0xe1, 0xe2
+PITCH, VOLUME, CONTROL, TABLE, ENABLE, CONVERTER = 0x00, 0x40, 0xa0, 0xc0, 0xe1, 0xe2
 FILTER, RESONANCE, PAN, LEVEL = 0xf0, 0xe8, 0xd8, 0xb8
 
 failures = 0
@@ -24,10 +24,13 @@ def check(claim, holds, detail):
     print(f"{'ok  ' if holds else 'FAIL'} {claim}: {detail}")
 
 
-def play(keys, held=1.0, released=0.5):
+def play(keys, held=1.0, released=0.5, program=0):
     """Boots, holds the keys together, and returns the machine with the times of press and release."""
     machine = Sq80(library)
     machine.boot()
+    if program:
+        machine.send(MIDI, machine.now, [0xc0, program])
+        machine.run_until(machine.now + 0.5)
     press = machine.now
     machine.send(MIDI, press, [byte for key in keys for byte in (0x90, key, 100)])
     machine.send(MIDI, press + held, [byte for key in keys for byte in (0x80, key, 0)])
@@ -92,6 +95,14 @@ moved = machine.now
 machine.run_until(moved + 0.2)
 sent = bytes(between(machine.written("midi out"), moved, machine.now)["value"])
 check("the mod wheel is sent as controller 1", sent[:2] == bytes([0xb0, 1]) and sent[-1] == 127, sent.hex(" "))
+
+# MALLET, whose oscillators do not all want the same chip of a pair.
+machine, press, release = play([48 + 3 * i for i in range(8)], program=1)
+doc = machine.written("doc")
+registers = dict(zip(doc["address"].tolist(), doc["value"].tolist()))
+chips = [registers[TABLE + slot] >> 7 for slot in range(24)]
+ahead = [registers[CONTROL + slot] >> 7 == chips[(slot + 1) % 24] for slot in range(24)]
+check("control bit 7 is written a slot ahead", all(ahead) and set(chips) == {0, 1}, f"{sum(ahead)} of 24")
 
 print(f"{failures} failed")
 sys.exit(failures > 0)
