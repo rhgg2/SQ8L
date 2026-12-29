@@ -16,12 +16,12 @@ ROMS = HERE.parent.parent / "original" / "sq80" / "rom"
 SLOT_RATE = 1_000_000
 
 
-def load_renderer():
-    """Compiles sound.cpp and loads it."""
+def load_renderer(source=HERE / "sound.cpp"):
+    """Compiles sound.cpp, or a variant of it, and loads it."""
     with tempfile.TemporaryDirectory() as scratch:
         built = Path(scratch) / "sound.so"
         subprocess.run(["c++", "-std=c++17", "-O3", "-ffast-math", "-Wall", "-Wextra", "-shared", "-fPIC", "-o", built,
-                        HERE / "sound.cpp"], check=True)
+                        source], check=True)
         library = ctypes.CDLL(str(built))
     size, real, pointer = ctypes.c_uint64, ctypes.c_double, ctypes.c_void_p
     library.render.restype = None

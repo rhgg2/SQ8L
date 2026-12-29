@@ -310,8 +310,8 @@
 
 ### Evidence
 
-1. Where the reference renderer and SQ8L differ, which is right? They were compared on the phrase of `oracle/sound/play.py` for the OS's first eight programs, by the level of each octave relative to the total, in the held chord without its first 0.1 s. Most programs agree to about 3 dB in every octave. The reference renderer has FLOON 5 to 13 dB darker above 1 kHz, CLIOPE 7 dB weaker from 4 to 8 kHz, and MALLET 4 to 5 dB stronger from 250 Hz to 2 kHz.
-1. Some releases differ too. In 0.8 s the last note of the phrase falls 6 dB less than in SQ8L for SQ-BRS and FLOON, 13 dB less for CLIOPE, and 5 dB more for MALLET. Does this come from the envelopes?
+1. Where the reference renderer and SQ8L differ, which is right? `oracle/sound/compare.py` compares them on the OS's first eight programs, by the level of each octave relative to the total, in the held chord without its first 0.1 s. Most programs agree to about 3 dB in every octave. The reference renderer has FLOON 5 to 13 dB darker above 1 kHz, CLIOPE 7 dB weaker from 4 to 8 kHz, and MALLET 4 to 7 dB stronger above 250 Hz.
+1. Two releases differ too. In 0.8 s the last note of the phrase falls 19 dB for FLOON, against 32 dB in SQ8L, and 17 dB for MALLET, against 13 dB. BELTOM, HAUNT, SQ-BRS and CLIOPE agree to 2 dB. Do the two come from the envelopes?
 1. Which recordings of a real SQ-80 can we find, with a known program and notes, and no effects?
 1. Chris Hülsbeck made a direct comparison of an SQ-80 and SQ8L. Can its programs be identified?
 1. Would the owners mentioned on upstream issue 41, or Rainer Buchty himself, help with measurements?
