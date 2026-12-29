@@ -10,13 +10,21 @@
 
 1. A **write** is an address, a byte and a time. The address is either a register of the DOC — the ES5503 oscillator chip — or one of the 32 outputs of the CV DAC, which are four per voice: filter frequency, resonance, level and pan.
 
-1. The time of a write is counted in cycles of the 8 MHz master clock, from which the DOC is also clocked.
+1. The time of a write is the end of its bus cycle, counted in cycles of the 8 MHz master clock, from which the DOC is also clocked.
+
+1. A cycle of the firmware's processor lasts four master clocks. The board stretches a cycle addressed to the DOC, where necessary, so that it ends on a multiple of eight. Thus DOC writes fall on a grid of 1 µs, and DAC writes on one of 0.5 µs.
+
+1. In play the firmware reads back only the volume and control registers of the DOC, whose values it wrote itself. The write stream thus needs no return path.
 
 1. A **write stream** is a sequence of writes in order of time. It can be recorded to a file and played into the sound half without the control half present.
 
 ## The firmware oracle
 
 1. The **firmware oracle** is the SQ-80 OS 1.8 ROM running in an emulated 6809, with every write to the DOC and the CV DAC logged. It extends the method of `oracle/`, which runs the original plugin in the same way, to the original instrument.
+
+1. The 6809 is our own, in `oracle/firmware/`. It performs each bus cycle of an instruction in order, since the time of a write depends on its place within the instruction. It is tested against an independent emulator, and against the cycle counts of the data sheet.
+
+1. Around it are the memory, the serial chip with its timer, and the converter which reads the wheels, sliders and battery. The keyboard processor is reduced to the one reply for which the OS waits as it boots, and the floppy controller to a constant status.
 
 1. A **scenario** is a program, a script of timed MIDI events and a duration. The **reference stream** of a scenario is the write stream which the firmware oracle logs for it.
 
@@ -26,7 +34,17 @@
 
 1. The control half is new code whose write stream conforms to the reference stream in every scenario.
 
-1. A **service pass** is one round of the firmware's work on a sounding voice: its envelopes, LFOs and modulations are advanced, and the resulting bytes are written.
+1. A **service pass** is one round of the firmware's work on all eight voices, sounding or not. In it each voice's modulations are computed once, and the resulting bytes are written.
+
+1. Passes follow one another without a timer, so that their length is the time which the work takes. A pass lasts 12.0 ms with no voice sounding and 12.8 ms with eight, for the OS's first program. This is a rate of 83.4 Hz falling to 77.9 Hz.
+
+1. The even voices are computed in the first half of a pass, and the odd voices in the second.
+
+1. A voice's bytes are written at different rates:
+   - *pitch*: once a pass, when the voice is computed;
+   - *oscillator volume* and *pan*: twice, first the mean of the old and new values, and then the new value half a pass later;
+   - *resonance*: once, with the second write of the volumes;
+   - *filter frequency* and *level*: four times, in equal steps from the old value to the new, for all eight voices together.
 
 1. A write stream **conforms** to a reference stream when each service pass writes the same bytes to the same addresses in the same order, and the time of each write is within a stated tolerance.
 
@@ -39,6 +57,8 @@
 1. A **slot** is the eight clock cycles, or 1 µs, in which one oscillator is serviced: its accumulator is advanced, a byte of wave ROM is fetched, and that byte is multiplied by the oscillator's volume.
 
 1. A **frame** is one slot for each enabled oscillator, followed by two slots of memory refresh. With 24 oscillators enabled a frame lasts 26 µs, which is a rate of 38.46 kHz.
+
+1. The OS enables 24 oscillators. The three oscillators of voice *v*, counted from 0, have the adjacent slots 3*v*, 3*v* + 1 and 3*v* + 2.
 
 1. A write takes effect at the first slot of its oscillator after the time of the write.
 
@@ -138,6 +158,7 @@
    | Constant | Grade | Source |
    |---|---|---|
    | master clock, slot length | derived | digital schematic |
+   | slots of each voice, steps in a pass | derived | OS ROM |
    | DOC volume curve | borrowed | Apple IIgs measurements, in MAME |
    | hold stage values | derived | analog schematic |
    | control voltage networks | derived | analog schematic |
@@ -170,19 +191,14 @@
 
 ### The write stream
 
-1. Does the firmware read anything back from the DOC which affects sound, such as oscillator interrupts or halt bits? If so the stream needs a return path.
-1. Is a write's time the start or the end of its bus cycle, and does the DOC arbiter delay it?
-1. Can a write land in the middle of its oscillator's slot, and what happens then?
+1. Where in its 1 µs cycle does the DOC change from one oscillator to the next, relative to the end of a write? If the two do not coincide, a write can land in the middle of its oscillator's slot.
 1. How are writes timed when the host's block is short, and how much latency does this need?
 1. Is the recorded format text, for reading, or binary, for size?
 1. Would users enjoy exporting write streams, or importing them from a real SQ-80?
 
 ### The firmware oracle
 
-1. Which 6809 emulator: MAME driven by a script, a small library, or our own?
-1. How much of the DUART, keyboard processor and floppy controller has to be faked before the OS boots?
 1. How do we load a program: by SysEx, or by placing it in RAM?
-1. Does the emulated 6809 have to be cycle-exact, and does the DOC arbiter stretch its clock?
 1. Do OS 1.3, 1.7 and 1.8 differ in sound, and does the ESQ-1's 3.5?
 1. Which scenarios are enough? Could they be generated at random until every branch of the firmware's voice code is reached?
 1. Is it proper to publish hashes, or full reference streams, produced by the ROM?
@@ -190,13 +206,11 @@
 
 ### The control half
 
-1. What is the true rate of service passes? SQ8L uses 83.59 Hz.
-1. Is each filter target computed at half that rate, and reached in four equal DAC steps, as a reading of the OS listing suggests?
-1. Do envelopes run in a different firmware task from filter writes, and at a different rate?
-1. Does the rate drop with more sounding voices, or while the sequencer runs, and do we want that?
-1. Are voices serviced all together, or spread over the period?
-1. In what order are oscillator, filter and amplifier bytes written within a pass, and is there an audible lag between them?
-1. What is the delay from a MIDI note to its first write, and how much does it jitter?
+1. Do we reproduce the lengthening of a pass as voices sound? SQ8L has a fixed rate of 83.59 Hz.
+1. How does the length of a pass depend on the program, and on the sequencer?
+1. Do envelopes and LFOs advance once a pass, or in a different firmware task at a different rate? One part of the work is done for a single voice in each pass, and so comes round every 96 ms. Is it the delay of the LFOs?
+1. Is there an audible lag between the filter and the amplifier, whose steps are 20 µs apart, and the pitch and volume, which come up to 3 ms before or after?
+1. How is the delay from a MIDI note to its oscillators' start made up? It was 2.2 to 4.5 ms over 150 single notes on the OS's first program.
 1. Are LFOs per voice or shared, and what state survives from one note to the next?
 1. Where does the firmware's random number come from, and how is it seeded for a test?
 1. How does the firmware steal voices, and does it click?
@@ -207,9 +221,7 @@
 
 ### The DOC
 
-1. How many oscillators does the OS enable: 24, or more so as to park the last one?
-1. The last enabled oscillator is heard three times on an Apple IIgs. Is it on an SQ-80, and on which voice?
-1. Which slots do a voice's three oscillators occupy: adjacent ones, or eight apart?
+1. The last enabled oscillator is heard three times on an Apple IIgs. On an SQ-80 this would be the third oscillator of the eighth voice. Is it heard so there?
 1. Does the IIgs volume curve hold with the SQ-80's external volume and reference circuit, and what does its trimmer adjust?
 1. SQ8L has a floor of similar size to the leak, but with positive sign. Was the sign lost in a measurement of level alone?
 1. Is the volume curve the same for each chip, and for each data value?
