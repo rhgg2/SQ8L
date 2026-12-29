@@ -1,0 +1,20 @@
+* The CEM3379 filter, from its data sheet. Needs one of the stage_*.lib files.
+* Voltages are those at the first stage: the chip's input attenuator and output gain are
+* outside. cv and vq are the frequency and resonance control voltages.
+.param thermal=0.025865
+.subckt vcf in out vcc vee cv=0 vq=0
+.param gm={200u*exp(cv/28.5m)}
+.param tail={2*thermal*gm}
+* Four equal poles oscillate at a feedback of 4, which the data sheet puts at 2.8 V.
+.param feedback={4*vq/2.8}
+* A share of 3/8 halves the passband at that point.
+b1 n0 0 v=(1+0.375*{feedback})*v(in)-{feedback}*v(out)
+x1 n0 n1 vcc vee stage tail={tail}
+x2 n1 n2 vcc vee stage tail={tail}
+x3 n2 n3 vcc vee stage tail={tail}
+x4 n3 out vcc vee stage tail={tail/75}
+c1 n1 0 33n
+c2 n2 0 33n
+c3 n3 0 33n
+c4 out 0 470p
+.ends vcf

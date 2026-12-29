@@ -240,7 +240,7 @@
 1. Is the CEM3379's stage the same as the CEM3372's, on which our transconductor is based?
 1. What is the scale of the tanh? The data sheet gives distortion at one level, and does not state the frequency or resonance of the test.
 1. Where are the internal gains and attenuators, given a passband gain of 7.5 and an output swing of 5 V?
-1. How does the resonance amplifier saturate?
+1. How does the resonance amplifier saturate? With a linear one, the netlist's pitch of oscillation falls to 0.6 of the cutoff at 5 V, while the data sheet equates the two. A limit of 25 to 50 mV on the feedback keeps the pitch within 10%.
 1. What are the signal levels inside, and does an ordinary program drive the filter hard?
 1. Which oscillation voltage do we choose, or does each of the eight voices get its own?
 1. Do we allow resonance settings up to 63, which the hardware accepts but the OS editor does not offer?

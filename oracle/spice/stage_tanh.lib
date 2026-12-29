@@ -1,0 +1,5 @@
+* One filter stage as its ideal law: a transconductor with its output returned to its
+* inverting input. Same pins as stage_transistor.lib.
+.subckt stage in out vcc vee tail=1u
+b1 0 out i={tail}*tanh((v(in)-v(out))/(2*{thermal}))
+.ends stage

@@ -1,0 +1,11 @@
+* One filter stage in transistors, after the CEM3372 patent: a differential pair and one
+* mirror. Same pins as stage_tanh.lib. The transistor parameters are guessed.
+.model stage_npn npn(is=1e-16 bf=200 vaf=100 cje=0.5p cjc=0.4p tf=0.3n)
+.model stage_pnp pnp(is=1e-16 bf=80 vaf=60 cje=0.5p cjc=0.6p tf=20n)
+.subckt stage in out vcc vee tail=1u
+q1 mirror in emitters stage_npn
+q2 out out emitters stage_npn
+i1 emitters vee {tail}
+q3 mirror mirror vcc stage_pnp
+q4 out mirror vcc stage_pnp
+.ends stage
