@@ -14,6 +14,8 @@ enum { docPort = 0, dacPort = 2 };
 
 constexpr double step = 1e-6, pi = 3.14159265358979323846;
 constexpr double twoVt = 2 * 0.025865;
+// The amplifier opens at the threshold, and below it falls by 80 dB in 0.2 V.
+constexpr double threshold = 0.22, knee = 0.0217;
 
 struct Oscillator
 {
@@ -170,7 +172,7 @@ struct Machine
             v.hold = i == channel ? level * final + (old - level * final) * charge : old * drain;
             const double filtered = v.coupling.high(filter(v, (old + v.hold) / 2));
             const double volts = v.levelVolts.low(v.level * 5.0 / 255);
-            const double amp = volts < 0.2 ? std::pow(10, -5 + 20 * volts) : volts * 0.1875 + 0.0625;
+            const double amp = knee * std::log1p(std::exp((volts - threshold) / knee)) / (5 - threshold);
             const double right = std::clamp(v.panVolts.low(v.pan * 5.0 / 255) / 5, 0.0, 1.0);
             mix[0] += filtered * amp * (1 - right);
             mix[1] += filtered * amp * right;

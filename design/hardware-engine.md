@@ -48,7 +48,7 @@
 
 1. A write stream **conforms** to a reference stream when each service pass writes the same bytes to the same addresses in the same order, and the time of each write is within a stated tolerance.
 
-1. All arithmetic is in integers of the firmware's widths. The firmware's own tables, such as the 128-entry oscillator volume table at `$F99D`, give the values written.
+1. All arithmetic is in integers of the firmware's widths. The firmware's own tables, such as the 128-entry tables at `$F99D` for oscillator volume and at `$F91D` for level, give the values written.
 
 ## The DOC
 
@@ -114,7 +114,11 @@
 
 1. A 3.3 µF capacitor and 7.5 kΩ resistor couple the filter to the amplifier, giving a highpass near 6.4 Hz.
 
-1. The amplifier and the pan follow the chip's control curves, which are exponential near zero and linear above.
+1. The gain of the amplifier is linear in its control voltage, from nothing at a threshold of 0.22 V to its full value at 5 V. Around the threshold the line passes smoothly into an exponential, which falls by 80 dB in 0.2 V.
+
+1. The lowest level which the OS writes is 9, or 0.18 V. This is just below the threshold, so that a voice at that level is silent.
+
+1. The pan follows the chip's control curves, which are linear in the middle and exponential towards the ends.
 
 ## The output stage
 
@@ -179,7 +183,8 @@
    | transconductor in each stage | guessed | patent for the related CEM3372 |
    | passband drop, oscillation voltage | published | CEM3379 data sheet |
    | resonance limit | derived | OS edit routines, reported by Rainer Buchty |
-   | level and pan curves | published | CEM3379 data sheet |
+   | slope of the level curve below its threshold, pan curves | published | CEM3379 data sheet |
+   | threshold of the level curve | fitted | SQ8L level curve, divided by the OS table |
    | cutoff compression | fitted | SQ8L cutoff table |
    | scale of the tanh | guessed | |
    | output stage corners | derived | analog schematic |
@@ -272,7 +277,7 @@
 1. How do the input levels of the ESQ-1 and SQ-80 differ, and is that why the ESQ-1 is said to have more punch?
 1. Is SQ8L's compression at the top of the range a property of the chip driven past its rating, or of how it was measured?
 1. What are the pan curves, and how do the two sides sum at the centre?
-1. What is the amplifier's gain just above 0.2 V? The data sheet has it linear from *about* −20 dB there to 0 dB at 5 V, and we take this literally. However, such a line reaches zero only at −0.33 V. A line through zero at 0 V would make the level at 0.35 V 5 dB lower, and quiet releases shorter.
+1. How much does the amplifier's threshold vary between chips? The data sheet gives 30 to 140 mV for the voltage of least gain. It also puts the gain at 0.2 V at about −20 dB, where our curve has −56 dB. The support for our curve is that SQ8L's level curve, once the OS table is divided out, is a line in the control voltage to a correlation of 0.9995. How was SQ8L's curve obtained?
 1. Does the amplifier leak when closed, and does the control voltage thump?
 1. How far does cutoff drift with temperature?
 1. Does the tuning line through 160 kΩ mean that the OS calibrates each filter at power-up?
@@ -306,7 +311,7 @@
 ### Evidence
 
 1. Where the reference renderer and SQ8L differ, which is right? They were compared on the phrase of `oracle/sound/play.py` for the OS's first eight programs, by the level of each octave relative to the total, in the held chord without its first 0.1 s. Most programs agree to about 3 dB in every octave. The reference renderer has FLOON 5 to 13 dB darker above 1 kHz, CLIOPE 7 dB weaker from 4 to 8 kHz, and MALLET 4 to 5 dB stronger from 250 Hz to 2 kHz.
-1. Releases differ too. In BELTOM, HAUNT, SQ-BRS, FLOON and CLIOPE the last note of the phrase falls 11 to 26 dB less in 0.8 s than in SQ8L. How much of this is the amplifier's control curve?
+1. Some releases differ too. In 0.8 s the last note of the phrase falls 6 dB less than in SQ8L for SQ-BRS and FLOON, 13 dB less for CLIOPE, and 5 dB more for MALLET. Does this come from the envelopes?
 1. Which recordings of a real SQ-80 can we find, with a known program and notes, and no effects?
 1. Chris Hülsbeck made a direct comparison of an SQ-80 and SQ8L. Can its programs be identified?
 1. Would the owners mentioned on upstream issue 41, or Rainer Buchty himself, help with measurements?

@@ -86,6 +86,23 @@ for name, (settings, amplitude) in chosen.items():
 wrapped = hold_level(oscillator(0, 1000) + [(CONTROL + 23, 0xf1)], 1000, chips) / (alone[0] / 100)
 check("the slot before a voice's first can be the last of the frame", abs(wrapped / 40 - 1) < 0.05, f"{wrapped:.1f}")
 
+
+def output_level(code):
+    """RMS of the output for one oscillator, with the filter open and the level DAC at the code."""
+    log = stream(oscillator(2, 1000) + [(0xf0, 255), (0xd8, 128), (0xb8, code)])
+    log["port"][-3:] = PORTS.index("dac")
+    output, _ = render(renderer, log, plain, 0, 0.3)
+    return np.sqrt(np.mean(output[SLOT_RATE // 5:].astype(float) ** 2))
+
+
+full = output_level(255)
+for code, expected in ((133, -6.0), (59, -14.2), (35, -20.2)):
+    # by hand: a line from nothing at 0.22 V to full at 5 V
+    measured = decibels(output_level(code) / full)
+    check(f"level {code} is {-expected} dB below full", abs(measured - expected) < 0.1, f"{measured:.2f} dB")
+idle = decibels(output_level(9) / full)
+check("the OS's lowest level is silent", idle < -60, f"{idle:.1f} dB")
+
 ended = plain.copy()
 ended[200] = 0
 _, hold = render(renderer, stream(oscillator(0, 100)), ended, 0, 0.1)
