@@ -27,7 +27,8 @@ PRESS, LIFT, LIFT_PEDAL, PRESSURE, SHOW = 0x7a52, 0x7ae1, 0x7b62, 0x7c65, 0x80e0
 FROM_ZERO, KEEPING, MOVING, FREEING = 0xe9e9, 0xe9e4, 0xf37e, 0x7b2b
 PARSERS = 0x9091  # a table of where the first byte after each status goes
 NOTE_OFF_BYTES, NOTE_ON_BYTES, CONTROLLER_BYTES, BEND_BYTES = 0x8d48, 0x8d99, 0x8dd3, 0x8ed5
-EXTERNAL_CONTROLLER = 2
+IGNORED_VALUE = 0x8f81
+BASE_CHANNEL = 0
 
 NO_PASS, RISING, FALLING, LEVEL_PASS = 0xedcb, 0xedcf, 0xedef, 0xedfe
 NEXT_STAGES = (0xee0f, 0xee35, 0xee5b, 0xee92, 0xeea0)  # by the stage which has ended
@@ -37,13 +38,13 @@ NO_GLIDE, GLIDE_UP, GLIDE_DOWN = 0xf479, 0xf429, 0xf451
 SCANS = (0xf4d0, 0xf51d, 0xf553, 0xf5c0)  # what a quarter of a pass does with the wheels and sliders, in turn
 
 # Branches which always go one way here, as the sequencer, the panel, the keyboard and the cartridge are idle, no voice has
-# a calibration, and the OS has messages to spare.
+# a calibration, the OS has messages to spare, and the panel is not on the page where MIDI edits the program.
 TAKEN = (0x7a96, 0x7aad, 0x7b79, 0x7ba5, 0x7c00, 0x7c0d, 0x80e4, 0x8423, 0x8480, 0x84b4, 0x850e, 0x8c3a, 0x8cae,
-         0x8cbf, 0x8cf9, 0x8d1b, 0x8d6b, 0x8d8c, 0x8eda, 0x8f36, 0x99ec, 0x99f3, 0x99fe, 0x9a18, 0x9a39, 0xeae5,
+         0x8cbf, 0x8cf9, 0x8d1b, 0x8d6b, 0x8d8c, 0x8e1c, 0x8eda, 0x8f36, 0x99ec, 0x99f3, 0x99fe, 0x9a18, 0x9a39, 0xeae5,
          0xeaf3, 0xeb04, 0xeb11, 0xf077, 0xf08a, 0xf4e4, 0xf4f4, 0xf4f8, 0xf4fd, 0xf523, 0xf531, 0xf559, 0xf567,
          0xf5c5, 0xf5d3)
-NOT_TAKEN = (0x7ad7, 0x7ea7, 0x8453, 0x84d8, 0x8549, 0x8c32, 0x8c36, 0x8c61, 0x8cd6, 0x8d2a, 0x8f10, 0x8f54, 0x8f58,
-             0x8f8c, 0x8fae, 0x8fb4, 0x99b7, 0xeae7, 0xf4ef)
+NOT_TAKEN = (0x7ad7, 0x7ea7, 0x8453, 0x84d8, 0x8549, 0x8c32, 0x8c36, 0x8c61, 0x8cd6, 0x8d2a, 0x8e16, 0x8f10, 0x8f54,
+             0x8f58, 0x8f8c, 0x8fae, 0x8fb4, 0x99b7, 0xeae7, 0xf4ef)
 
 WRITES = (0xea12, 0xea1d, 0xea28, 0xea32, 0xea3d, 0xec60, 0xec70, 0xec80, 0xed41, 0xed89, 0xed8f, 0xedb7, 0xedba,
           0xedbd, 0xf188, 0xf18b, 0xf197, 0xf1a5, 0xf1b1, 0xf1ba, 0xf1c3, 0xf1ce, 0xf1d6, 0xf1f0, 0xf1fd)
@@ -394,15 +395,16 @@ class ControlHalf(Walker):
         self.lfo_number += 1
         self.lfo = self.voice.lfos[self.lfo_number]
 
-    # ---- the part in the register X while notes are given to voices, which an interrupt can see ----
+    # ---- the part in the register X while a message is dealt with, which an interrupt can see ----
 
     def _register_actions(self):
-        load, clear = self.load_part, self.put(part_in_register=None)
-        return {0x7a55: load, 0x7e00: load, 0x7f34: load, 0x7c65: load, 0x7b62: load, 0x7b88: load,
+        load, clear = lambda: self.load_part(EVENTS), self.put(part_in_register=None)
+        return {0x7125: lambda: self.load_part(DISPLAY),
+                0x7a55: load, 0x7e00: load, 0x7f34: load, 0x7c65: load, 0x7b62: load, 0x7b88: load,
                 0x7a9f: clear, 0x7c3d: clear, 0x7e12: clear, 0xeeaa: clear, 0xf399: clear, 0x842f: clear}
 
-    def load_part(self):
-        self.part_in_register = self.tasks[EVENTS].message.part
+    def load_part(self, task):
+        self.part_in_register = self.tasks[task].message.part
 
     # ---- the bytes of MIDI ----
 
@@ -414,7 +416,8 @@ class ControlHalf(Walker):
             0x8d4d: lambda: self.channel_part != 0, 0x8daf: lambda: self.channel_part != 0,
             0x8d9e: lambda: self.byte != 0,
             0x8dd3: lambda: self.byte != 1, 0x8ddd: lambda: self.byte != 64, 0x8de7: lambda: self.byte != 4,
-            0x8df1: lambda: self.byte != 7, 0x8dfb: self.is_unknown_controller,
+            0x8df1: lambda: self.byte != 7, 0x8dfb: lambda: self.byte != self.settings.external_controller,
+            0x8e0e: lambda: self.status & 15 != BASE_CHANNEL,
             0x8f18: lambda: self.byte >= 64, 0x8f5c: lambda: self.compared_part != 0,
         }
 
@@ -428,6 +431,8 @@ class ControlHalf(Walker):
             0x8daf: lambda: self.take_key(PRESS, NOTE_ON_BYTES),
             0x8dd7: self.put(parser=0x8f0a), 0x8de1: self.put(parser=0x8f0e), 0x8deb: self.put(parser=0x8f2e),
             0x8df5: self.put(parser=0x8ef5), 0x8dff: self.put(parser=0x8f32),
+            0x8e05: self.put(parser=IGNORED_VALUE), IGNORED_VALUE: self.put(parser=CONTROLLER_BYTES),
+            0x8ef7: lambda: self.send(SHOW),
             0x8eeb: self.put(controller="bend"), 0x8ef5: self.put(controller="volume"), 0x8f0a: self.put(controller="wheel"),
             0x8f12: self.put(controller="sustain"), 0x8f2e: self.put(controller="pedal"),
             0x8f32: self.put(controller="external"),
@@ -464,11 +469,6 @@ class ControlHalf(Walker):
     def compare_leftover(self):
         """For the pressure of a channel the OS compares a register which it has not loaded, with the first part."""
         self.compared_part = self.part_in_register
-
-    def is_unknown_controller(self):
-        if self.byte != EXTERNAL_CONTROLLER:
-            raise LookupError(f"controller {self.byte} is not modelled")
-        return False
 
     def store_controller(self):
         if self.controller == "sustain":

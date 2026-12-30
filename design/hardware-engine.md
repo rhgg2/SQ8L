@@ -118,9 +118,15 @@
 
 1. The state which shapes a performance is held at three levels: the instrument, the part and the voice.
 
-1. The **settings of the instrument** apply to every voice. They are the master tuning, the range of the bend, and whether the bend is `ALL` or `HELD`. The tuning is up to a semitone either way, in steps of 1/32 semitone.
+1. The **settings of the instrument** apply to every voice. They are the master tuning, the range of the bend, whether the bend is `ALL` or `HELD`, and the number of the external controller. The tuning is up to a semitone either way, in steps of 1/32 semitone.
 
-1. A **part** is a set of six controllers: the bend, the wheel, the pedal, the external controller, the pressure and the volume. The wheel is controller 1, the pedal 4 and the volume 7. The number of the external controller is a setting of the instrument, which is 2 when the OS boots.
+1. A **part** is a set of six controllers: the bend, the wheel, the pedal, the external controller, the pressure and the volume. The wheel is controller 1, the pedal 4 and the volume 7. The external controller is 2 when the OS boots. If it is given the number of another of these, or that of the sustain pedal, 64, it never moves.
+
+1. Every other controller is ignored, though its bytes take time to receive. An SQ-80 can edit the program on its panel by the controllers 6 and 96 to 101, and this is left out.
+
+1. The host **translates** MIDI on its way in, so that the control half hears only what a real SQ-80 could be sent:
+   - A program of SQ8L can name any controller as a source of modulation. The host renumbers those which the program names, up to three, as the wheel, the pedal and the external controller. A fourth reads as 0.
+   - The OS ignores the message All Notes Off, which is controller 123. The host sends a note-off for each key which is down, and lifts the sustain pedal. The notes then end by their own releases.
 
 1. As a note starts, its voice is given a part and a program. The voice belongs to that part until its next note, and takes the values of the part's controllers each time it is computed. Voices of different parts can thus have different modulation of the same program.
 
@@ -405,7 +411,8 @@
 ### The control half
 
 1. How does the sequencer change the length of a pass, if a scenario is ever to play one?
-1. What does the OS do with the controllers which have no part in the model? A host can send any of them.
+1. What does the host do with All Sound Off, which is controller 120? The OS ignores it, and so does SQ8L.
+1. In SQ8L the controllers 8, 11 and 74 act on the pan, level and cutoff of every program, whether or not it names them. What becomes of them in the hardware engine?
 1. What do sounding notes do when the program is changed or edited? In the ROM a note seems to copy most of its settings as it starts, so that an edit would be heard from the next note. Is that what the plugin should do?
 1. In what form does the engine carry the clock? The one we have reads the ROM, which the plugin cannot ship. The cycles of each stretch between two branches could be made into a table.
 1. How does a host's event become bytes with times? The notes of a chord on the wire arrive about 1 ms apart, or 0.6 ms with running status.

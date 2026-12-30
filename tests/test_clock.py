@@ -6,11 +6,12 @@ Usage: uv run --no-project --with numpy python tests/test_clock.py [SCENARIOS]
 """
 import sys
 
-from scenarios import NOTE_OFF, NOTE_ON, random_scenario
+from scenarios import (CHANNEL_PRESSURE, CONTROLLER, EDITING_NUMBERS, NOTE_OFF, NOTE_ON, PART_NUMBERS, controller_message,
+                       random_scenario)
 
 from clock import Code
 from control import ControlHalf
-from firmware import MASTER_CLOCK, PORTS, Scenario, factory_programs, load_library, reference_stream
+from firmware import MASTER_CLOCK, PORTS, Scenario, Settings, factory_programs, load_library, reference_stream
 
 NO_OUTPUT = 0xf8  # the DAC's address when none of its outputs is selected
 OPENING = 0.05  # seconds, in which a scenario sets its controllers
@@ -62,15 +63,30 @@ def varied(scenario, index):
 found, count = difference(Scenario(factory_programs()[0], [], 8))
 check("with no notes, 8 s of passes are the OS's", found is None and count > 100_000, found or f"{count} writes")
 
-wrong, total = {}, 0
+# A pressure can interrupt what the display does with a volume, and its handling depends on the register that it finds. A
+# run of pressures falls across the short time in which this can happen.
+runs = [(0.05 + 0.0301 * i, [*controller_message("volume", 0, Settings()), CHANNEL_PRESSURE, *range(10)]) for i in range(200)]
+found, count = difference(Scenario(factory_programs()[0], runs, 6.5))
+check("with pressures which follow volumes, the writes are the OS's", found is None and count > 80_000,
+      found or f"{count} writes")
+
+wrong, total, ignored, externals = {}, 0, 0, set()
 scenarios = int(sys.argv[1]) if len(sys.argv) > 1 else 40
 for index in range(scenarios):
-    found, count = difference(varied(random_scenario(index), index))
+    scenario = varied(random_scenario(index), index)
+    found, count = difference(scenario)
     total += count
+    external = scenario.settings.external_controller
+    externals.add(external)
+    ignored += sum(message[0] & 0xf0 == CONTROLLER and message[1] not in (*PART_NUMBERS, external)
+                   for _, message in scenario.messages)
     if found:
         wrong[index] = found
 check("the write streams of random scenarios are the OS's, to the cycle", not wrong and total > 50_000 * scenarios,
       wrong or f"{total} writes in {scenarios} scenarios")
+check("they have controllers which the OS ignores, and external controllers with numbers it uses",
+      ignored > 10 * scenarios and externals & {*PART_NUMBERS} and externals & {*EDITING_NUMBERS},
+      f"{ignored} ignored, external {sorted(externals)}")
 
 print(f"{failures} failed")
 sys.exit(failures > 0)

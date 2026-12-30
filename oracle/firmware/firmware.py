@@ -30,7 +30,7 @@ PROGRAM_SIZE = 102
 
 # In memory: the settings of the MASTER and MIDI pages which bear on a performance, the nine parts, and the part of each
 # MIDI channel in the modes which have several.
-TUNING, BEND_RANGE, BEND_HELD, MIDI_MODE = 0xd8, 0xdc, 0xdd, 0xe2
+TUNING, BEND_RANGE, BEND_HELD, EXTERNAL_CONTROLLER, MIDI_MODE = 0xd8, 0xdc, 0xdd, 0xe0, 0xe2
 OMNI, POLY, MULTI, MONO = range(4)
 PARTS, PART_SIZE, PART_COUNT = 0x2d4, 27, 9
 CHANNEL_PARTS = 0xbc6
@@ -98,6 +98,7 @@ class Settings(NamedTuple):
     bend_range: int = 2  # semitones
     bend_held: bool = False  # whether only the voices whose keys are down follow the bend
     midi_mode: int = OMNI
+    external_controller: int = 2  # its number in MIDI
 
     def part(self, channel):
         """The part which a MIDI channel plays."""
@@ -149,7 +150,7 @@ class Sq80:
         """Puts the settings in memory. With several parts, each gets the program of the first."""
         self.set_word(TUNING, settings.tuning)
         self.ram[BEND_RANGE], self.ram[BEND_HELD] = 4 * settings.bend_range, settings.bend_held
-        self.ram[MIDI_MODE] = settings.midi_mode
+        self.ram[MIDI_MODE], self.ram[EXTERNAL_CONTROLLER] = settings.midi_mode, settings.external_controller
         if settings.midi_mode in (MULTI, MONO):
             for i in range(PART_COUNT):
                 part = PARTS + i * PART_SIZE

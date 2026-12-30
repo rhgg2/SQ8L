@@ -2,6 +2,9 @@
 
 Half of them are calm: eight notes, each with a voice to itself, and many controllers. The others are busy: many notes on
 few keys, with every flag of a program, layers, splits and the three ways to share parts among channels.
+
+Both have controllers of any number, most of which the OS ignores, and an external controller which may have the number of
+another.
 """
 import random
 import sys
@@ -11,9 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle" / "firm
 from firmware import MONO, MULTI, OMNI, PART_COUNT, Scenario, Settings
 
 NOTE_OFF, NOTE_ON, KEY_PRESSURE, CONTROLLER, CHANNEL_PRESSURE = 0x80, 0x90, 0xa0, 0xb0, 0xd0
-MESSAGES = {"bend": (0xe0, 0), "wheel": (CONTROLLER, 1), "external": (CONTROLLER, 2), "pedal": (CONTROLLER, 4),
+MESSAGES = {"bend": (0xe0, 0), "wheel": (CONTROLLER, 1), "external": (CONTROLLER,), "pedal": (CONTROLLER, 4),
             "volume": (CONTROLLER, 7), "pressure": (CHANNEL_PRESSURE,)}
 SUSTAIN = 64
+# The numbers which the OS uses, for a part, for the pedal, and to edit the program on its panel.
+PART_NUMBERS, EDITING_NUMBERS = (1, 4, 7, SUSTAIN), (6, *range(96, 102))
 
 choose = random.Random(80)
 
@@ -56,13 +61,31 @@ def random_program(numbers=()):
     return b"".join([b"RANDOM", *envelopes, random_bytes(12), *(random_oscillator() for _ in range(3)), final_stage])
 
 
-def controller_message(name, channel):
+def random_number():
+    """The number of a controller, often one which the OS uses."""
+    return choose.choice((choose.randint(0, 127), choose.choice(PART_NUMBERS), choose.choice(EDITING_NUMBERS)))
+
+
+def random_settings(midi_mode):
+    return Settings(8 * choose.randint(-32, 31), choose.randint(0, 12), choose.random() < 0.5, midi_mode,
+                    2 if choose.random() < 0.3 else random_number())
+
+
+def controller_message(name, channel, settings):
     status, *number = MESSAGES[name]
+    if name == "external":
+        number = [settings.external_controller]
     return [status | channel, *number, choose.randint(0, 127)]
 
 
+def other_controllers(channels):
+    return [(choose.uniform(0.1, 6.5), [CONTROLLER | choose.choice(channels), random_number(), choose.randint(0, 127)])
+            for _ in range(40)]
+
+
 def calm_scenario(multi):
-    messages = [(0.01, controller_message(name, channel)) for channel in range(PART_COUNT) for name in MESSAGES]
+    settings = random_settings(MULTI if multi else OMNI)
+    messages = [(0.01, controller_message(name, channel, settings)) for channel in range(PART_COUNT) for name in MESSAGES]
     notes, places = [], set()
     for i in range(8):
         channel, key = choose.randrange(PART_COUNT), choose.randint(24, 108)
@@ -81,17 +104,17 @@ def calm_scenario(multi):
         messages.append((start + choose.uniform(0.1, 3), [KEY_PRESSURE | channel, key, choose.randint(0, 127)]))
     for _ in range(80):
         channel = choose.choice(notes)[1]
-        messages.append((choose.uniform(0.3, 6), controller_message(choose.choice([*MESSAGES]), channel)))
-    settings = Settings(8 * choose.randint(-32, 31), choose.randint(0, 12), choose.random() < 0.5, MULTI if multi else OMNI)
+        messages.append((choose.uniform(0.3, 6), controller_message(choose.choice([*MESSAGES]), channel, settings)))
+    messages += other_controllers(range(PART_COUNT))
     # A message follows the one before it on the wire.
     return Scenario(random_program(), sorted(messages, key=lambda pair: pair[0]), 7, settings)
 
 
 def busy_scenario(midi_mode):
-    numbers = choose.sample(range(40), 3)
+    settings, numbers = random_settings(midi_mode), choose.sample(range(40), 3)
     program, *others = (random_program(numbers) for _ in range(4))
     channels, keys = choose.sample(range(8), choose.randint(1, 3)), choose.sample(range(40, 84), choose.randint(3, 12))
-    messages = [(0.01, controller_message(name, channel)) for channel in channels for name in MESSAGES]
+    messages = [(0.01, controller_message(name, channel, settings)) for channel in channels for name in MESSAGES]
     for _ in range(45):
         start, channel, key = choose.uniform(0.1, 6), choose.choice(channels), choose.choice(keys)
         lifted = start + choose.choice((0.05, 0.3, 2)) * choose.random()
@@ -100,9 +123,9 @@ def busy_scenario(midi_mode):
         start, channel = choose.uniform(0.1, 6), choose.choice(channels)
         messages += [(start, [CONTROLLER | channel, SUSTAIN, 127]),
                      (start + choose.uniform(0.1, 1), [CONTROLLER | channel, SUSTAIN, 0])]
-    messages += [(choose.uniform(0.3, 6), controller_message(choose.choice([*MESSAGES]), choose.choice(channels)))
+    messages += [(choose.uniform(0.3, 6), controller_message(choose.choice([*MESSAGES]), choose.choice(channels), settings))
                  for _ in range(10)]
-    settings = Settings(8 * choose.randint(-32, 31), choose.randint(0, 12), choose.random() < 0.5, midi_mode)
+    messages += other_controllers(channels)
     return Scenario(program, sorted(messages, key=lambda pair: pair[0]), 7, settings, dict(zip(numbers, others)))
 
 

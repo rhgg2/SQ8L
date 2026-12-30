@@ -198,7 +198,7 @@ right order, nearly all of them end in a zero byte at the end of their table.
    thus needs the address written as well as the instruction.
 1. A sum of pitches below −32768 wraps to a high pitch. A pitch in the lowest 1/16 semitone reads the registers of the
    floppy controller, which come before the table of frequencies. They are 0 in the oracle.
-1. Not confirmed: a calibration other than 0, and a number of the external controller other than 2.
+1. Not confirmed: a calibration other than 0.
 
 ### The rules of notes
 
@@ -252,10 +252,18 @@ This is from reading the port's `Master.cpp`, and was not measured.
    against the timer. They are now applied at the start.
 1. For the pressure of a channel the OS compares the register X with its first part, at `$8F5E`, without having loaded it. Whether it
    tells the task for controllers thus depends on what was interrupted. `control.py` follows the part in X for this.
+1. The task for the display also loads a part into X, at `$7125` after a message of volume. This was missed at first, and 2 of 24
+   scenarios with more controllers then differed. `tests/test_clock.py` now sends runs of pressures after volumes to meet it.
+1. The code at `$8DD3` tries a controller's number against 1, 64, 4 and 7, and then against `$E0`. Any other goes to `$8E05`,
+   where 6 and 96 to 101 edit the program on the panel. This needs the base channel, `$E3` = 4 and `$A8` = 1. In a scenario
+   `$A8` is 14, as the OS shows its WRITE PROGRAM page, so that these are ignored too.
+1. This was then confirmed in 300 scenarios, with random numbers for the external controller and 40 further controllers
+   in each. All 30 million writes were equal, and 7698 of the controllers were ignored.
+1. In the mode `MONO` the channel below the base channel is a global one. A controller there is stored in the parts of all the
+   tracks, at `$8F74`. Its number is in `$23`, which `$8A2F` sets. This was read in the code, and is not modelled.
 1. A key of which one is held in its zone, and which is not that one, makes the OS look at the byte before the zone's keys. If that
    byte is the same key, the OS drops the key which is held. This was read in the code at `$7AFE`, and is not modelled.
-1. Not covered: the MIDI mode `POLY`, controllers with other numbers than those of a part and the sustain pedal, program changes,
-   and SysEx. The clock stops with an error at a branch that it does not know.
+1. Not covered: the MIDI mode `POLY`, editing by MIDI, program changes, and SysEx. The clock stops with an error at a branch that it does not know.
 
 ### The LFOs of SQ8L
 

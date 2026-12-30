@@ -31,17 +31,19 @@ building of the engine.
 
 ## Landed  (newest first; prune below ~4)
 
+- 2026-12-31 oracle: let the control half take any controller (§ Parts)
 - 2026-12-31 oracle: run the control half on an exact clock of its own (§ The control half)
 - 2026-12-30 oracle: confirm the OS's choice of voices, with glides and layers (§ Notes)
 - 2026-12-30 oracle: hold controllers by part, and confirm tuning and bend settings (§ Parts)
-- 2026-12-30 oracle: confirm the OS's modulation rules on random programs (§ Modulation)
 
 ## Queued (current phase)
 
-1. Let the control half take any controller. By the code at `$8E05` the OS ignores a number which has no part in the model,
-   except that 6 and 96 to 101 edit the program on the panel, when they come on the base channel, with the MIDI ENABLE
-   setting at its last choice and one page of the panel open (`$A8` = 1). Confirm that the rest are ignored, with random
-   numbers in the scenarios of `tests/scenarios.py`, and have `control.py` follow their timing where it now stops with an
-   error. Make the number of the external controller a setting (`$E0`), which is 2 throughout at present, and try others,
-   among them numbers which the OS already uses. State in the design doc what is ignored, and that editing by MIDI is left
-   out. This is the last item of the phase. (§ Parts, § Open: The control half)
+1. Give the MIDI mode `MONO` its global channel. By the code at `$8CFB` it is the channel below the base channel, held in `$23`,
+   and it takes no notes. A controller there is stored in the parts of all eight tracks (`$8F74`). Confirm this, and have
+   `control.py` follow its values and its timing, with messages on that channel in the `MONO` scenarios of
+   `tests/scenarios.py`. `apply` in `firmware.py` must set `$23`, as `$8A2F` does.
+   Two things look like bugs of the ROM, and have only been read. The sustain pedal is stored in every part, but its lifting is
+   sent with the X that the loop leaves (`$8F21`), which is no part, so that the notes it holds would not be released. Channel
+   pressure has no part either, and would reach no voice and be stored at `$000B`. Run both. If they are bugs, agree what
+   the control half does instead, and list them as exceptions in the design doc. State the global channel there. This is the last
+   item of the phase. (§ Parts, § The control half)

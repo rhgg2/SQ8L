@@ -2,6 +2,14 @@
 
 **This is the dated log of design decisions, newest first.**
 
+- **2026-12-31** — The host translates MIDI on its way in, so that the control half hears only what
+  a real SQ-80 could be sent, and can still be checked against the OS. It renumbers up to three
+  controllers which an SQ8L program names, as the wheel, the pedal and the external controller, and
+  a fourth reads as 0. A part which held every controller would lose no modulation, but its programs
+  could not be checked against the OS. All Notes Off, which the OS ignores, becomes a note-off for
+  each key which is down and a lifted sustain pedal. Ignoring it could leave notes hanging, and
+  cutting the voices as SQ8L does would need an input which the ROM lacks.
+
 - **2026-12-31** — The clock of the control half is exact, so that conforming to the OS means
   equality of the whole write stream, with no tolerance. A clock some microseconds out lets a note
   or controller fall on the other side of a voice's computation, and a stream which differed would
