@@ -58,7 +58,7 @@ def load_port():
         library = ctypes.CDLL(str(built))
     library.port_play.restype = None
     library.port_play.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                  *6 * [ctypes.c_void_p]]
+                                  *8 * [ctypes.c_void_p]]
     library.port_factory_program.restype = None
     library.port_factory_program.argtypes = [ctypes.c_int, ctypes.c_char_p]
     library.port_convert.restype = None
@@ -87,22 +87,25 @@ class Played(NamedTuple):
     cutoffs: np.ndarray
     volumes: np.ndarray  # of its three oscillators, from 0 to 127
     lfos: np.ndarray
+    frequencies: np.ndarray  # of its three oscillators, as the DOC has them
+    pans: np.ndarray  # from -63 to 63
 
 
-def play_port(library, program, phrase=PHRASE, velocity=100, block=BLOCK):
-    """Plays the phrase on one of SQ8L's programs of 540 bytes."""
-    events = sorted((round((start + end) * RATE), status, key, strength)
+def play_port(library, program, phrase=PHRASE, velocity=100, block=BLOCK, controllers=()):
+    """Plays the phrase on one of SQ8L's programs of 540 bytes, after MIDI messages of three bytes for its controllers."""
+    events = [(0, *message) for message in controllers]
+    events += sorted((round((start + end) * RATE), status, key, strength)
                     for start, length, keys in phrase for key in keys
                     for end, status, strength in ((0, 0x90, velocity), (length, 0x80, 0)))
     rows = np.array(events, np.int32)
     channels = np.zeros((2, round(SECONDS * RATE)), np.float32)
     blocks = -(-channels.shape[1] // block)
-    levels, cutoffs = np.empty((2, blocks), np.int32)
-    volumes, lfos = np.empty((2, blocks, 3), np.int32)
+    levels, cutoffs, pans = np.empty((3, blocks), np.int32)
+    volumes, lfos, frequencies = np.empty((3, blocks, 3), np.int32)
     library.port_play(program, rows.ctypes.data, len(rows), channels.shape[1], block, channels[0].ctypes.data,
                       channels[1].ctypes.data, levels.ctypes.data, cutoffs.ctypes.data, volumes.ctypes.data,
-                      lfos.ctypes.data)
-    return Played(channels.T.astype(float), levels, cutoffs, volumes / 256, lfos)
+                      lfos.ctypes.data, frequencies.ctypes.data, pans.ctypes.data)
+    return Played(channels.T.astype(float), levels, cutoffs, volumes / 256, lfos, frequencies, pans)
 
 
 def play_reference(firmware, renderer, wave_rom, program, phrase=PHRASE):

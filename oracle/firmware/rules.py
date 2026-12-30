@@ -28,18 +28,18 @@ def signed(value):
 # ---- envelopes ----
 
 def segment(value, target, time):
-    """The values written as an envelope goes to its target in a time of 0 to 63; they have 8 fractional bits."""
+    """The value in each pass as an envelope goes to its target in a time of 0 to 63; it has 8 fractional bits."""
     distance = target - (value >> 8)
     entry = byte(SLOPE_TABLE + signed(abs(distance))) - time  # a distance over 127 reads from before the table
     step = word(STEP_TABLE + 2 * ((entry + 64) % 128 - 64))  # the table runs from -64 to 63
     if step >= 1 << 15:  # the step is signed, so one this large points the other way, and mostly overflows
         step -= 1 << 16
-    for _ in range(word(TIME_TABLE + 2 * time)):
+    for _ in range(word(TIME_TABLE + 2 * time) - 1):
         if distance:
             value += step if distance > 0 else -step
             if value != signed(value >> 8) << 8 | value & 255 or ((value >> 8) - target) * distance > 0:
                 value = target << 8
-            yield value
+        yield value
     yield target << 8
 
 
@@ -55,9 +55,8 @@ class EnvelopeSettings:
 
 
 def note(settings, key, velocity):
-    """The values written from the start of a note on a free voice until its envelope is sustained."""
+    """The value in each pass from the start of a note on a free voice until its envelope is sustained."""
     value = 0
-    yield value
     loudness = 2 * byte((STEEP_VELOCITY if settings.steep else LINEAR_VELOCITY) + velocity)
     scale = 255 - (2 * settings.velocity_depth + settings.steep) + (2 * settings.velocity_depth * loudness >> 8)
     attack_cut = settings.attack_velocity * 2 * byte(LINEAR_VELOCITY + velocity) >> 8
@@ -68,7 +67,7 @@ def note(settings, key, velocity):
 
 
 def release(settings, value):
-    """The values written from the release of a note until its envelope ends."""
+    """The value in each pass from the release of a note until its envelope ends."""
     time = settings.release_time
     if settings.two_part:
         halfway = (value >> 9) - 12
@@ -89,27 +88,26 @@ class Lfo:
         self.phase = self.drift_place = 0
         self.start(bytes(4))
 
-    def start(self, settings, source=0):
-        """Begins a note, given the four bytes of the LFO in the program. The source adds to its depth."""
+    def start(self, settings):
+        """Begins a note, given the four bytes of the LFO in the program."""
         self.frequency, self.wave = settings[0] & 63, settings[0] >> 6
         self.depth, self.final_depth = 2 * (settings[1] & 63), 2 * (settings[2] & 63)
         self.rising = self.depth < self.final_depth
         self.delay, self.drifts, resets = settings[3] & 63, settings[3] >> 6 & 1, settings[3] >> 7
         self.arrived = False
         self.slow_steps = byte(SLOW_STEP_TABLE + self.frequency) if self.frequency < SLOWEST_WHOLE_STEP else 0
-        self.source = max(source, 0)
         if resets:
             self.phase = 0
 
-    def step(self):
-        """The work of one service pass. Returns the output."""
+    def step(self, source=0):
+        """The work of one service pass, given the source which adds to the depth. Returns the output."""
         if self.frequency < SLOWEST_WHOLE_STEP:
             advance = self.slow_steps & 1
             self.slow_steps = self.slow_steps >> 1 | advance << 6
         else:
             advance = self.frequency - 6
         self.phase = (self.phase + advance) % 256
-        return self.wave_value() * (self.source + self.depth) >> 8
+        return self.wave_value() * (max(source, 0) + self.depth) >> 8
 
     def wave_value(self):
         phase = signed(self.phase)

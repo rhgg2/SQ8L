@@ -13,6 +13,7 @@ evidence stays here.
 | `spice/vcf.py`, `tests/test_circuit.py` | the CEM3379 filter in ngspice |
 | `firmware/firmware.py`, `tests/test_firmware.py` | boots OS 1.8 and logs its writes |
 | `firmware/rules.py`, `tests/test_rules.py` | the rules of the envelopes and LFOs, confirmed on random programs |
+| `firmware/voice.py`, `tests/test_voice.py` | the rules from the modulation sources to the bytes written, confirmed in lockstep with the OS |
 | `firmware/disassemble.py` | disassembles the ROM, and finds bytes in it |
 | `sound/play.py`, `tests/test_sound.py` | plays the ROM's writes through the reference sound half |
 | `sound/compare.py` | the same against the SQ8L engine, with an optional variant of `sound.cpp` |
@@ -42,9 +43,12 @@ apart from `$4070`. `firmware.py` can log the writes to a range of memory, with 
 | `$F265`, `$F2D6` | start an LFO, and advance it by one pass |
 | `$F332`, `$F343`, `$F36B` | a turn with rising depth, with falling depth, and with drift |
 | `$E9E9`, `$E9E4` | start a note on a free voice, and on one which may keep its envelopes' values |
-| `$F38B` | looks up a note's velocity in both tables |
-| `$EB48` | sets the table of the 16 modulation sources, at `$68` in RAM |
-| `$EFCB` | computes a voice's level code |
+| `$F38B` | looks up a note's velocity in both tables, and starts its glide |
+| `$EB48` | sets the table of the 16 modulation sources, at `$68` in RAM, and a voice's pointers into it |
+| `$ECB3`, `$ED0B` | an oscillator's sources and amounts, and its wave and tuning for the key |
+| `$F09C` | computes an oscillator's volume and pitch, and writes them |
+| `$EFCB` | computes a voice's level code, pan and cutoff |
+| `$F66D` | finds a voice's calibration, by making its filter oscillate |
 | `$EEEA`, `$EEAA` | start and release a voice's four envelopes |
 | `$EF7E` | starts a segment of an envelope |
 | `$EDCF`, `$EDEF` | one pass of a rising and of a falling envelope |
@@ -62,6 +66,17 @@ programs are at `$3000` in the low ROM: 40 of 102 bytes, in the format of SysEx 
 
 In RAM, the edit buffer is at `$0D30` and the internal bank at `$1010`, both in the format of the factory
 programs. `$E3` is the ENABLE setting of the MIDI page, from 0 for `KEYS` to 4 for `KS+CT+PC+SS+SX`.
+
+What the OS holds of the controllers is at `$02D4`: the bend at 6, the wheel at 8, the pedal at 9, controller 2 at 10,
+the pressure at 11 and the volume at 12. `$DC` is 4 times the bend's range, and `$DD` chooses whether released notes
+follow the bend. In a voice's record the pressure is at 99, the calibration at 93, the resonance at 90, and the flag
+which keeps the envelopes cycling is bit 7 of 91.
+
+In the low ROM, bank 1 has the zones of each wave at `$7000`, 16 to a wave and 8 keys to a zone, and the settings of a
+zone at `$74B0`. Bank 7 is the table of frequencies.
+
+A write to `$68F8` plus the voice selects none of the DAC's outputs. The OS makes one before and after the others, and
+the tests leave them out.
 
 The DAC addresses are `$68F0` filter, `$68E8` resonance, `$68D8` pan and `$68B8` level, plus the voice.
 The header comment of MAME's `esq1.cpp` exchanges the last two; its code is right. MAME also labels
@@ -139,9 +154,32 @@ right order, nearly all of them end in a zero byte at the end of their table.
 
 1. The rules were read from the code, and then tried on programs made at random. This found two things missed in
    reading: a distance over 127 is a negative index into the table at `$FB9D`, and a step of 128 or more overflows.
-1. A note can start between the last voice of a pass and the turn, 1.7 ms later. Its LFOs then take that turn.
+1. A note can start between the last voice of a pass and the turn, 1.7 ms later. Its LFOs then take that turn. It can
+   also start after the turn, before the first voice of the next pass. The tests thus read the turns from the log.
 1. While the OS waits after booting, nothing in the voices' records changes. Scenarios started at a round after
    waits of 0.5 s to 0.71 s gave the same writes in the same order, with times within 0.24 ms.
+
+### The rules of modulation
+
+1. The test runs the rules in lockstep with the OS. The log gives the schedule, and the program, notes and controllers
+   give the values. Over 300 random programs, 23 million writes were the ones predicted, in the same order.
+1. A controller can change while a voice is computed, after some of its parameters have been found. The writes of that
+   voice are left out for two passes. This was 2% of them.
+1. The log gives an interrupt's writes to the stack the address of the instruction before it. A mark taken from the log
+   thus needs the address written as well as the instruction.
+1. A sum of pitches below −32768 wraps to a high pitch. A pitch in the lowest 1/16 semitone reads the registers of the
+   floppy controller, which come before the table of frequencies. They are 0 in the oracle.
+1. Not confirmed: a range of the bend other than 2 semitones, the setting at `$DD`, a calibration other than 0, and the
+   flags of the program for glide, mono, restarting and cycling. The random programs leave the flags clear.
+
+### The length of a pass
+
+1. Over ten random programs the mean pass was 11.93 ms with no notes, 11.96 to 12.01 ms with one, and 12.20 to 12.58 ms
+   with eight.
+1. The computing of the voices took 8.26 ms of it with no notes, 8.29 to 8.34 ms with one and 8.58 to 8.78 ms with
+   eight. The rest was 3.66 to 3.72 ms throughout. Interrupts are included in both.
+1. A controller was stored between 0.06 and 0.19 ms after the last byte of its message, and mostly at 0.07 ms. Channel
+   pressure reached the voices after 0.5 to 2.2 ms.
 
 ### The LFOs of SQ8L
 
@@ -164,6 +202,18 @@ right order, nearly all of them end in a zero byte at the end of their table.
    the rest is the step of the envelope, which the ROM's table has as 0.79 a pass and exact division as 0.82.
 1. The bit cannot be restored in SQ8L's program, by adding 64 to its LV. SQ8L's arithmetic for the steep table is
    not the ROM's, and the oscillator then starts at a volume of 23 in place of 124.
+
+### Modulation in SQ8L
+
+1. With sources which stand still, SQ8L has the ROM's pitches and volumes exactly, in 100 random programs. Its cutoffs
+   and pans are 1 higher in some, as it rounds a negative sum up.
+1. At the extremes of pitch the two differ, as SQ8L's sums do not wrap. The bend was within 4 cents.
+1. The OS takes the pedal from controller 4. SQ8L's converted programs take it from controller 36.
+1. The OS takes the source PRESS from the pressure of the channel as well as of the key. SQ8L takes only the key's.
+1. SQ8L converts its factory bank by a routine of its own, which drops the sign of the amounts for the filter and pan.
+   This affects HAUNT, TOMTWO, FLOON, HUSH, CLIOPE, EL-GTR, ANAREV and ELDRM3. In most it takes a wheel or pressure to
+   hear it, but TOMTWO's pan has 120 in place of −8 for its second LFO, and ELDRM3's 65 in place of −63 for its first
+   envelope. Its code for a SysEx dump keeps the sign.
 
 ### Comparisons with SQ8L
 
@@ -197,6 +247,10 @@ Agreement with SQ8L is no evidence for these, as they were fitted to it:
   on RECORD with another key: FILTER recalibrates the filters, and COMPARE is an "Analog Voltage Check".
 - A recording of a note dying away on an SQ-80 would show the amplifier's gain at 0.2 V: does it fade into the
   noise, or stop at about −30 dB?
+- The calibration routine at `$F66D` sets the resonance to 255 and moves the cutoff until four cycles of the filter take
+  29 to 32 rounds of a loop of 34 µs. With 8.5 µs more for each cycle this is 3.6 to 3.9 kHz. It keeps the code reached
+  less 144, or 0 if that is negative. Our cutoff law, fitted to SQ8L at the top, gives 3.74 kHz at 144. The count was
+  made by hand, and the routine has not been run.
 - Chris Hülsbeck's recording of an SQ-80 against SQ8L, `files/sq8l/SQ80vsSQ8L.mp3` on Buchty's site.
   Nobody has analysed it.
 - Upstream issue 41 has Rainer Buchty's reading of the OS listing. It mentions Ole on KvR, who probably

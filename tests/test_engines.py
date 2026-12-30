@@ -3,6 +3,7 @@
 Needs a C++ compiler, and the OS 1.8 and wave ROM archives in original/sq80/rom/.
 Usage: uv run --no-project --with numpy --with scipy python tests/test_engines.py
 """
+import random
 import sys
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from firmware import factory_programs, load_library
 from levels import os_cutoffs, os_levels, os_volumes, port_cutoffs, port_levels
 from rules import LINEAR_VELOCITY, Lfo, byte
 from sound import load_renderer, read_wave_rom
+from voice import EXTERNAL, KEY, KEY_SCALED, OFF, PEDAL, PRESSURE, STEEP, VOLUME_TABLE, WHEEL, Controllers, Voice
 
 FINAL_LEVEL = 0x58
 ENVELOPE_2_VELOCITY = 0x17
@@ -109,6 +111,81 @@ steps = np.flatnonzero(np.diff(port_lfos(3 * [slow_square])[:, 0]))
 interval = np.diff(steps).mean() * BLOCK_IN_TICK / RATE * SQ8L_CONTROL_RATE
 check("SQ8L steps its delay every 8 1/8 passes", len(steps) > 20 and abs(interval - 8.125) < 0.03,
       f"{len(steps)} steps, {interval:.3f} passes apart")
+
+
+# ---- modulation ----
+
+choose = random.Random(80)
+SETTLED = 0.2  # seconds into a note
+WHEEL_MESSAGE, EXTERNAL_MESSAGE = (0xb0, 1), (0xb0, 2)
+
+
+def static_program(sources):
+    """A random program whose only modulations are by the sources given. It avoids the extremes of pitch."""
+    def two_sources():
+        return choose.choice(sources) | choose.choice(sources) << 4
+
+    def oscillator():
+        pitch_amounts = [2 * choose.randint(-32, 31) & 255 for _ in range(2)]
+        volume_amounts = [2 * choose.randint(-63, 63) & 255 for _ in range(2)]
+        return bytes([choose.randint(36, 71), 8 * choose.randint(0, 31), two_sources(), *pitch_amounts, choose.randint(0, 53),
+                      0x80 | 2 * choose.randint(0, 63), two_sources(), *volume_amounts])
+
+    # Negative amounts for the filter and pan have a check of their own.
+    final = bytes([126, choose.randint(0, 127), 10, two_sources(), choose.randint(0, 63), choose.randint(0, 63),
+                   2 * choose.randint(0, 63), 0, 0, 0, 0, 0, choose.randint(1, 14) << 4 | choose.choice(sources),
+                   choose.randint(0, 63)])
+    return b"".join([b"STATIC", 4 * ENVELOPE, 3 * bytes([20, NOTHING, NOTHING, 0]), *(oscillator() for _ in range(3)), final])
+
+
+def port_voice(program, key, messages):
+    """SQ8L's frequencies, DOC volumes, cutoff and pan for a held note."""
+    played = play_port(port, converted_program(port, program), [(0.0, 60.0, [key])], controllers=messages)
+    block = round(SETTLED * RATE / BLOCK)
+    volumes = [byte(VOLUME_TABLE + int(np.clip(volume, 0, 127))) for volume in played.volumes[block]]
+    return played.frequencies[block].tolist(), volumes, played.cutoffs[block], played.pans[block]
+
+
+def os_voice(program, key, controllers, pressure=0):
+    """The same by the OS's rules, with its pan on SQ8L's scale."""
+    voice = Voice(0)
+    voice.pressure = pressure
+    voice.start(program, key, 100)
+    writes = [value for _, value in voice.compute(controllers)]
+    return ([low | high << 8 for low, high in zip(writes[::3], writes[1::3])], voice.volumes, voice.cutoff_goal,
+            (voice.pan_goal >> 1) - 64)
+
+
+same, apart, moved = 0, {"cutoff": set(), "pan": set()}, set()
+for _ in range(100):
+    program = static_program((STEEP, KEY, KEY_SCALED, WHEEL, EXTERNAL))
+    key, wheel, external = choose.randint(36, 96), choose.randint(0, 127), choose.randint(0, 127)
+    ours = os_voice(program, key, Controllers(wheel=wheel, external=external))
+    theirs = port_voice(program, key, [(*WHEEL_MESSAGE, wheel), (*EXTERNAL_MESSAGE, external)])
+    same += ours[:2] == theirs[:2]
+    apart["cutoff"].add(int(theirs[2] - ours[2]))
+    apart["pan"].add(int(theirs[3] - ours[3]))
+    moved.add(ours[2])
+check("static modulations give SQ8L the OS's pitches and volumes", same == 100, f"{same} of 100")
+check("and its cutoffs and pans, to within 1", all(gaps <= {0, 1} for gaps in apart.values()) and len(moved) > 30, apart)
+
+# A program whose cutoff follows one source.
+for source, name, heard, unheard in (
+        (PEDAL, "the pedal is controller 4 in the OS and 36", (0xb0, 36, 100), (0xb0, 4, 100)),
+        (PRESSURE, "the pressure of the channel is lost", (0xa0, 60, 100), (0xd0, 100, 0))):
+    program = bytearray(static_program((OFF,)))
+    program[89], program[91:95] = 20, (OFF << 4 | source, 40, 0, 0)
+    expected = os_voice(program, 60, Controllers(pedal=100), pressure=100)[2]
+    rest = os_voice(program, 60, Controllers())[2]
+    found = [int(port_voice(bytes(program), 60, [message])[2]) for message in (heard, unheard)]
+    check(f"{name} in SQ8L", found == [expected, rest] and expected > rest + 20, found)
+
+# The amounts for the filter and pan have 7 bits with a sign, which SQ8L drops as it converts its factory bank.
+FILTER_AMOUNTS, PAN_AMOUNT = ((92, 0x10c), (93, 0x10f)), (101, 0x139)
+lost = {index for index, program in enumerate(programs) for ours, theirs in (*FILTER_AMOUNTS, PAN_AMOUNT)
+        if program[ours] & 0x40 and factory_program(port, index)[theirs] == program[ours] & 0x7f}
+check("negative amounts for the filter or pan are positive in SQ8L's copy of 8 factory programs", len(lost) == 8,
+      [programs[index][:6].decode() for index in sorted(lost)])
 
 # FLOON's oscillators beat, which cancels if its release is measured against the same note held.
 renderer, wave_rom, program = load_renderer(), read_wave_rom(), NAMES.index("FLOON")

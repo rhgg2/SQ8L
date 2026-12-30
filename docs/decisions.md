@@ -2,6 +2,14 @@
 
 **This is the dated log of design decisions, newest first.**
 
+- **2026-12-30** — The control half reproduces the timing of the ROM, by a clock which counts the
+  cycles of the firmware's work. The length of a pass depends on the program and the number of
+  voices, and the speed of the envelopes and LFOs follows it. The effect is small, but it is part of
+  the character of the instrument. The rules are tested in lockstep, on the schedule read from the
+  ROM's log, and the clock is tested apart from them. A clock 0.1% out slips by more than half a
+  pass in 8 s, so that a stream which failed to match would otherwise not show whether a rule or the
+  clock was wrong.
+
 - **2026-12-30** — A scenario starts at the beginning of a round of eight service passes, on a
   freshly booted machine. The place in the round decides when the delay of an LFO first steps, and
   it is the only state which changes while the OS waits. The control half can thus start from one

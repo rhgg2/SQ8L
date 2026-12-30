@@ -15,9 +15,11 @@
 // cutoffs: the filter cutoff of that voice, 0 to 255
 // volumes: rows of the volumes of its three oscillators, 0 to 127 with 8 fractional bits
 // lfos: rows of the outputs of its first three LFOs
+// frequencies: rows of the DOC frequencies of its three oscillators
+// pans: its pan, -63 to 63
 extern "C" void port_play(const uint8_t* program, const int32_t* events, int count, int samples, int block,
                           float* left, float* right, int32_t* levels, int32_t* cutoffs, int32_t* volumes,
-                          int32_t* lfos)
+                          int32_t* lfos, int32_t* frequencies, int32_t* pans)
 {
     sq8l::Synth synth(48000.0f);
     std::memcpy(synth.editBuffer().current().bytes, program, sq8l::kProgramSize);
@@ -42,8 +44,10 @@ extern "C" void port_play(const uint8_t* program, const int32_t* events, int cou
         levels[start / block] = loudest->level;
         const int voice = int(loudest - std::begin(amps));
         cutoffs[start / block] = synth.master().filter(voice, 0).cutoff;
+        pans[start / block] = loudest->pan;
         for (int i = 0; i < 3; ++i)
         {
+            frequencies[3 * (start / block) + i] = int32_t(synth.modules().doc.voice[voice].osc[i].freq);
             volumes[3 * (start / block) + i] = synth.modules().docVoiceParams(voice).osc[i].level;
             lfos[3 * (start / block) + i] = synth.modules().lfo[voice][i].output;
         }

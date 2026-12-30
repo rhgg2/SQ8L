@@ -16,13 +16,14 @@ from firmware import MASTER_CLOCK, PORTS, Scenario, load_library, run_scenario
 from rules import SLOWEST_WHOLE_STEP, EnvelopeSettings, Lfo, note, release
 
 VOICES, VOICE_SIZE = 0x4000, 231
-MEMORY = (VOICES, VOICES + 8 * VOICE_SIZE)
+TURN = 0x61  # the voice whose turn it is
+MEMORY = (TURN, VOICES + 8 * VOICE_SIZE)
 # Places in a voice's record: its LFOs are 14 bytes apart, and its envelopes 18.
 LFO_PHASE, LFO_SLOW_STEPS, LFO_OUTPUT, LFO_SIZE = 0, 12, 13, 14
 ENVELOPE_VALUE, ENVELOPE_SIZE = 0x7a, 18
 # The instructions which store an LFO's slow steps as a note starts, its phase and its output in each pass,
-# and the passes of a new segment of an envelope.
-LFO_START, PHASE_STORE, OUTPUT_STORE, SEGMENT_START = 0xf295, 0xf306, 0xf32e, 0xefb1
+# the passes of a new segment of an envelope, and the next voice after a turn.
+LFO_START, PHASE_STORE, OUTPUT_STORE, SEGMENT_START, TURN_DONE = 0xf295, 0xf306, 0xf32e, 0xefb1, 0xeacf
 
 VELOCITY_SOURCE, NO_SOURCE = 7, 15
 OSCILLATOR = bytes([36, 0, 0xff, 0, 0, 0, 0x80 | 100, 0xff, 0, 0])
@@ -46,9 +47,10 @@ def program(envelopes, lfos):
 
 
 def voice_memory(scenario):
-    """The scenario's writes to the records of the voices, and the time of its start."""
+    """The scenario's writes to TURN and to the records of the voices, and the time of its start."""
     machine, start = run_scenario(library, scenario, MEMORY)
-    return machine.written("memory"), start
+    memory = machine.written("memory")
+    return memory[(memory["address"] == TURN) | (memory["address"] >= VOICES)], start
 
 
 def differing(found, expected):
@@ -64,12 +66,12 @@ def random_envelope(lowest_level):
     return bytes([*levels, *times, last, choose.randint(0, 255), choose.randint(0, 63), choose.randint(0, 63)])
 
 
-def envelope_values(memory, voice, index):
-    """The values written of an envelope, and the position of each in memory."""
-    address = VOICES + voice * VOICE_SIZE + ENVELOPE_VALUE + index * ENVELOPE_SIZE
+def envelope_values(memory, index, passes):
+    """The value of an envelope of the first voice at the end of each pass, given where the passes begin."""
+    address = VOICES + ENVELOPE_VALUE + index * ENVELOPE_SIZE
     high, low = (np.flatnonzero(memory["address"] == address + i) for i in range(2))
     values = memory["value"][high].astype(np.int8).astype(int) * 256 + memory["value"][low]
-    return values.tolist(), low
+    return values[np.searchsorted(low, passes[1:]) - 1].tolist()
 
 
 HELD, PRESS, DURATION = 5.0, 0.1, 8.0
@@ -81,14 +83,18 @@ for _ in range(40):
     key, velocity = choose.randint(24, 100), choose.randint(1, 127)
     memory, start = voice_memory(Scenario(program(envelopes, 3 * [PLAIN_LFO]),
                                           [(PRESS, [0x90, key, velocity]), (PRESS + HELD, [0x80, key, 0])], DURATION))
+    began = np.flatnonzero(memory["pc"] == LFO_START)[0]
+    passes = np.flatnonzero((memory["pc"] == PHASE_STORE) & (memory["address"] == VOICES + LFO_PHASE))
+    passes = passes[passes > began]
     released = (memory["pc"] == SEGMENT_START) & (memory["time"] > start + (PRESS + HELD) * MASTER_CLOCK)
     for index, raw in enumerate(envelopes):
         settings = EnvelopeSettings(raw)
-        values, places = envelope_values(memory, 0, index)
-        before = int((places < np.flatnonzero(released)[index]).sum())
+        values = envelope_values(memory, index, passes)
+        before = int((passes < np.flatnonzero(released)[index]).sum())
         predicted = list(note(settings, key, velocity))
-        expected = predicted + list(release(settings, predicted[-1]))
-        if values != expected or before != len(predicted):
+        expected = predicted + (before - len(predicted)) * predicted[-1:] + list(release(settings, predicted[-1]))
+        expected += (len(values) - len(expected)) * [0]
+        if values != expected or before <= len(predicted):
             wrong.append((raw.hex(" "), key, velocity, differing(values, expected), len(values), len(expected)))
         peaks = [0] + settings.levels
         seen += Counter(rising=sum(a < b for a, b in zip(peaks, peaks[1:])),
@@ -114,27 +120,27 @@ def predicted_lfos(memory, lfos, velocities):
     phases, outputs = ({(voice, index): [] for voice in range(8) for index in range(3)} for _ in range(2))
     first_lfo = (memory["address"] - VOICES) % VOICE_SIZE
     events = memory[(memory["pc"] == LFO_START) & (first_lfo == LFO_SLOW_STEPS)
-                    | (memory["pc"] == PHASE_STORE) & (first_lfo == LFO_PHASE)]
-    passes, starting = 0, False
+                    | (memory["pc"] == PHASE_STORE) & (first_lfo == LFO_PHASE)
+                    | (memory["pc"] == TURN_DONE) & (memory["address"] == TURN)]
+    turns = 0
     velocities = iter(velocities)
+    sources = [len(lfos) * [0] for _ in voices]
     for event in events:
+        if event["pc"] == TURN_DONE:
+            for lfo in voices[turns % 8]:
+                lfo.take_turn()
+            turns += 1
+            continue
         voice = (int(event["address"]) - VOICES) // VOICE_SIZE
         if event["pc"] == LFO_START:
-            velocity, starting = next(velocities), True
-            for lfo, settings in zip(voices[voice], lfos):
+            velocity = next(velocities)
+            for index, settings in enumerate(lfos):
+                voices[voice][index].start(settings)
                 source = (settings[1] >> 6) << 2 | settings[2] >> 6
-                lfo.start(settings, velocity if source == VELOCITY_SOURCE else 0)
+                sources[voice][index] = velocity if source == VELOCITY_SOURCE else 0
             continue
-        # A note takes one step as it starts, outside the passes. Each pass begins with the first voice, and ends
-        # with a turn, after any note which starts meanwhile.
-        if voice == 0 and not starting:
-            if passes:
-                for lfo in voices[(passes - 1) % 8]:
-                    lfo.take_turn()
-            passes += 1
-        starting = False
         for index, lfo in enumerate(voices[voice]):
-            outputs[voice, index].append(lfo.step())
+            outputs[voice, index].append(lfo.step(sources[voice][index]))
             phases[voice, index].append(lfo.phase)
     return phases, outputs
 

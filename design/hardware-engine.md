@@ -56,11 +56,15 @@
 
 1. A write stream **conforms** to a reference stream when each service pass writes the same bytes to the same addresses in the same order, and the time of each write is within a stated tolerance.
 
+1. The control half has a **clock**, which counts the cycles that the firmware's work takes. The length of a pass thus depends on the program and the number of voices, as it does in the ROM, and with it the speed of the envelopes and LFOs. An extension takes no cycles.
+
+1. The **schedule** of a scenario is the order in which the ROM computes its voices, takes its turns and receives its events. The rules are tested on the schedule of the ROM, and the clock is tested by the length of each pass. A failure of a write stream to conform can then be traced to one or the other.
+
 1. All arithmetic is in integers of the firmware's widths. The firmware's own tables, such as the 128-entry tables at `$F99D` for oscillator volume and at `$F91D` for level, give the values written.
 
 1. The rules of the control half are read from the code of the ROM, and stated here in our own terms. The control half is written from these statements.
 
-1. A rule is **confirmed** when it predicts, pass by pass, the values which the ROM holds in memory as it runs. The rules of the envelopes and LFOs below are confirmed.
+1. A rule is **confirmed** when it predicts, pass by pass, the values which the ROM holds in memory or writes as it runs. The rules of the envelopes and LFOs below are confirmed, and so are those of the next section.
 
 1. The value of an envelope has 8 fractional bits. It moves in **segments**, each a straight line to a target in a number of passes, which a table at `$FF1D` gives for each time setting from 0 to 63.
 
@@ -92,7 +96,48 @@
 
 1. Velocity as a modulation source is the velocity of the note itself, unchanged. The source VEL-X is its entry in the steep table.
 
-1. The level of a voice is twice the value of its fourth envelope, multiplied by the volume controller and by the program's final level. The table at `$F91D` turns it into the byte written.
+1. A note ends when its fourth envelope arrives at 0, either by its release or in its third segment. Its resonance and the modulation of its pan are then 0.
+
+## Modulation
+
+1. A **modulation source** is a signed byte which the control half holds for each voice. A **modulation** is a source multiplied by an amount from the program. Each parameter of a voice is a setting of the program plus its modulations, limited to the range of the parameter.
+
+1. There are 16 sources:
+
+   | Number | Source | Range |
+   |---|---|---|
+   | 0 to 2 | outputs of the LFOs | −128 to 127 |
+   | 3 to 6 | values of the envelopes, without their fractional bits | −128 to 127 |
+   | 7, 8 | velocity, and its entry in the steep table | 0 to 127 |
+   | 9 | key | 0 to 127 |
+   | 10 | 4 × (key − 64), for keys limited to between 32 and 95 | −128 to 124 |
+   | 11 to 13 | controllers 1, 4 and 2: the wheel, pedal and external controller | 0 to 127 |
+   | 14 | pressure | 0 to 127 |
+   | 15 | none | 0 |
+
+1. In each pass the LFOs of a voice are advanced first, then its envelopes, and then its parameters are computed. The depth of an LFO thus follows an envelope one pass late.
+
+1. The bend, the volume and controllers 1, 2 and 4 are held once for all voices, and each voice takes them as it is computed. The pressure is held for each voice.
+
+1. The unit of pitch is 1/256 semitone. The pitch of an oscillator is the sum of its key, its tuning, the bend and two modulations. Each modulation is *sA*/2 rounded down, with *s* the source and *A* the signed byte of the amount.
+
+1. The bend is the upper 7 bits of its message less 64, multiplied by 4 for each semitone of its range. The greatest value, 63, counts as 64.
+
+1. A table in the low ROM gives the DOC frequency for each 1/16 semitone. A pitch halfway between two entries takes their mean, and one above the table is lowered by octaves.
+
+1. The volume of an oscillator, from 0 to 127, is its setting plus the sum of *sA*/128 over two modulations. The table at `$F99D` turns it into the byte written.
+
+1. The amounts of the filter and pan are signed numbers of 7 bits. With *a* for such an amount, the cutoff written is twice the setting, plus the sum of *sa*/64 over two modulations, plus *k* × key/64 for the setting *k* of keyboard tracking.
+
+1. The **calibration** of a voice is a number from 0 up which is added to its cutoff. It stands for the difference between filter chips, and is 0 in the firmware oracle.
+
+1. The pan written is 16 times the setting, which is from 0 to 15, plus *sa*/64 for its modulation. The resonance written is 4 times its setting, and has no modulation.
+
+1. The level of a voice is 2*EV*/256, with *E* the value of the fourth envelope and *V* the volume controller, multiplied by (2*F* + 3)/256 for the final level *F*. A negative *E* counts as 0. The table at `$F91D` turns the level into the byte written.
+
+1. The sum of a parameter's modulations is rounded down once, except in pitch. The sums have 16 bits, and wrap in the few cases which exceed them.
+
+1. As a note starts, its level and cutoff take their values at once. They move by steps from the next pass on.
 
 ## The DOC
 
@@ -103,6 +148,8 @@
 1. A **frame** is one slot for each enabled oscillator, followed by two slots of memory refresh. With 24 oscillators enabled a frame lasts 26 µs, which is a rate of 38.46 kHz.
 
 1. The OS enables 24 oscillators. The three oscillators of voice *v*, counted from 0, have the adjacent slots 3*v*, 3*v* + 1 and 3*v* + 2.
+
+1. In an even voice, oscillators 1, 2 and 3 of the program take the second, third and first of these slots. With sync they take the first, second and third. In an odd voice the two orders are exchanged.
 
 1. The wave ROM has four chips of 64 KB. Bit 6 of an oscillator's table register selects between the lower and upper pair, and bit 7 of a control register selects within the pair.
 
@@ -263,12 +310,13 @@
 1. Do OS 1.3, 1.7 and 1.8 differ in sound, and does the ESQ-1's 3.5?
 1. Which scenarios are enough? Could they be generated at random until every branch of the firmware's voice code is reached?
 1. Is it proper to publish hashes, or full reference streams, produced by the ROM?
-1. Which of SQ8L's factory programs load into the real OS without loss?
+1. Which of SQ8L's factory programs load into the real OS without loss? In eight of its copies of the OS's own 40, a negative amount for the filter or pan has lost its sign.
 
 ### The control half
 
-1. Do we reproduce the lengthening of a pass as voices sound? SQ8L has a fixed rate of 83.59 Hz.
-1. How does the length of a pass depend on the program, and on the sequencer?
+1. How is the length of a pass made up? With eight notes it had means of 12.2 to 12.6 ms over random programs, and most of the variation was in the computing of the voices. How does it depend on the sequencer?
+1. Is a clock which counts cycles exact enough for a whole scenario? An error of 0.1% comes to more than half a pass in 8 s.
+1. Does a voice of the plugin have a calibration other than 0?
 1. Is there an audible lag between the filter and the amplifier, whose steps are 20 µs apart, and the pitch and volume, which come up to 3 ms before or after?
 1. How is the delay from a MIDI note to its oscillators' start made up? It was 2.2 to 4.5 ms over 150 single notes on the OS's first program.
 1. How does the firmware steal voices, and does it click? The envelopes of a stolen voice seem to go on from their values, unless a flag of the program sets them to 0.
@@ -324,7 +372,7 @@
 1. How much does the amplifier's threshold vary between chips? The data sheet gives 30 to 140 mV for the voltage of least gain.
 1. Does the amplifier leak when closed, and does the control voltage thump?
 1. How far does cutoff drift with temperature?
-1. Does the OS calibrate each filter at power-up, through the tuning line of 160 kΩ? Rainer Buchty describes a hidden function which does so on request, and says that the result keeps the filter from oscillating.
+1. When does the OS calibrate the filters? Rainer Buchty describes a hidden function which does so on request, and says that the result keeps the filter from oscillating. A routine of the ROM makes each filter oscillate, and adjusts its cutoff to a fixed pitch. By a count of its cycles this is 3.6 to 3.9 kHz, at a DAC code of 144 in a voice without calibration. Our cutoff law gives 3.7 kHz there. Does the count hold when the routine is run?
 1. Which patents, die photographs or recreated chips can tell us more about the CEM3379?
 1. How is the loop solved: a fixed number of iterations, a table, or a wave digital filter?
 
