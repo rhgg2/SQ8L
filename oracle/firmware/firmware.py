@@ -30,9 +30,11 @@ PROGRAM_SIZE = 102
 
 # In memory: the settings of the MASTER and MIDI pages which bear on a performance, the nine parts, and the part of each
 # MIDI channel in the modes which have several.
-TUNING, BEND_RANGE, BEND_HELD, MIDI_MODE, MULTI = 0xd8, 0xdc, 0xdd, 0xe2, 2
+TUNING, BEND_RANGE, BEND_HELD, MIDI_MODE = 0xd8, 0xdc, 0xdd, 0xe2
+OMNI, POLY, MULTI, MONO = range(4)
 PARTS, PART_SIZE, PART_COUNT = 0x2d4, 27, 9
 CHANNEL_PARTS = 0xbc6
+INTERNAL_BANK = 0x1010
 FACTORY_PROGRAMS = 0x3000  # in the low ROM
 LOADING_TIME = 0.5
 
@@ -95,18 +97,24 @@ class Settings(NamedTuple):
     tuning: int = 0  # in 1/256 semitone
     bend_range: int = 2  # semitones
     bend_held: bool = False  # whether only the voices whose keys are down follow the bend
-    multi: bool = False  # whether the first nine MIDI channels have a part each, or all channels share the first
+    midi_mode: int = OMNI
+
+    def part(self, channel):
+        """The part which a MIDI channel plays."""
+        return {MULTI: channel, MONO: channel + 1}.get(self.midi_mode, 0)
 
 
 class Scenario(NamedTuple):
     """A performance: a program of 102 bytes, MIDI messages as pairs of time and bytes, a duration and the settings.
 
     Times are in seconds from the first start of a round which is at least LOADING_TIME after the program is sent.
+    The bank has the other programs which its layers and splits play, by their numbers from 0 to 39.
     """
     program: bytes
     messages: list
     duration: float
     settings: Settings = Settings()
+    bank: dict = {}
 
 
 class Sq80:
@@ -141,12 +149,18 @@ class Sq80:
         """Puts the settings in memory. With several parts, each gets the program of the first."""
         self.set_word(TUNING, settings.tuning)
         self.ram[BEND_RANGE], self.ram[BEND_HELD] = 4 * settings.bend_range, settings.bend_held
-        if settings.multi:
-            self.ram[MIDI_MODE] = MULTI
+        self.ram[MIDI_MODE] = settings.midi_mode
+        if settings.midi_mode in (MULTI, MONO):
             for i in range(PART_COUNT):
                 part = PARTS + i * PART_SIZE
                 self.ram[part:part + 3] = self.ram[PARTS:PARTS + 3]
-                self.set_word(CHANNEL_PARTS + 2 * i, part)
+            for channel in range(PART_COUNT - settings.part(0)):
+                self.set_word(CHANNEL_PARTS + 2 * channel, PARTS + settings.part(channel) * PART_SIZE)
+
+    def store_program(self, number, program):
+        """Puts a program in the internal bank."""
+        start = INTERNAL_BANK + number * PROGRAM_SIZE
+        self.ram[start:start + PROGRAM_SIZE] = list(program)
 
     def set_word(self, address, value):
         self.ram[address], self.ram[address + 1] = value >> 8 & 255, value & 255
@@ -199,6 +213,8 @@ def run_scenario(library, scenario, watched=(0, 0), loading_time=LOADING_TIME):
     machine.load_program(scenario.program)
     machine.run_until(machine.now + loading_time)
     machine.apply(scenario.settings)
+    for number, program in scenario.bank.items():
+        machine.store_program(number, program)
     machine.finish_round()
     machine.watch(*watched)
     start = library.sq80_clock(machine.machine)

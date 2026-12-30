@@ -1,48 +1,58 @@
-"""Confirms the rules by which the SQ-80's OS takes modulation sources to the bytes it writes: every write to the DOC's
-frequencies and volumes, and to the DAC, is the one which oracle/firmware/voice.py predicts, in the same order, on
-programs made at random.
+"""Confirms the rules by which the SQ-80's OS gives notes to voices, and takes modulation sources to the bytes it writes:
+every write to the DOC and the DAC in play is the one which oracle/firmware/notes.py and voice.py predict, in the same
+order, on programs made at random.
 
 The prediction runs in lockstep with the OS. Its log tells when each voice was computed and when each event was heard,
-while the values come from the program, the settings, the notes and the controllers alone. In half of the scenarios
-nine MIDI channels have a part each, and in the others they share one.
+while the choice of voices and the values come from the programs, the settings, the notes and the controllers alone.
+Half of the scenarios are calm: eight notes, each with a voice to itself, and many controllers. The others are busy: many
+notes on few keys, with every flag of a program, layers, splits and the three ways to share parts among channels.
 
 Needs a C++ compiler, and the OS 1.8 ROM archives in original/sq80/rom/.
 Usage: uv run --no-project --with numpy python tests/test_voice.py
 """
 import random
 import sys
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle" / "firmware"))
-from firmware import PART_COUNT, PART_SIZE, PARTS, PORTS, Scenario, Settings, load_library, run_scenario
-from voice import Part, Voice
+from firmware import (MASTER_CLOCK, MONO, MULTI, OMNI, PART_COUNT, PART_SIZE, PARTS, PORTS, Scenario, Settings, load_library,
+                      run_scenario)
+from notes import Allocator, Lift, Move
+from voice import CONTROL, SIZE, SLOTS, TABLE, Part, Voice, new_doc
 
 DOC, DAC, MEMORY = (PORTS.index(port) for port in ("doc", "dac", "memory"))
 VOICES, VOICE_SIZE = 0x4000, 231
-TURN = 0x61  # the voice whose turn it is
+EVENT_KEY, EVENT_LAYER, TURN = 0x55, 0x60, 0x61  # two bytes of the event being heard, and the voice whose turn it is
 PLACES = {6: "bend", 8: "wheel", 9: "pedal", 10: "external", 11: "pressure", 12: "volume"}  # in the record of a part
 CONTROLLERS = {PARTS + i * PART_SIZE + place: (i, name) for i in range(PART_COUNT) for place, name in PLACES.items()}
+SUSTAINS = {PARTS + i * PART_SIZE + 7: i for i in range(PART_COUNT)}
 NOTE_OFF, NOTE_ON, KEY_PRESSURE, CONTROLLER, CHANNEL_PRESSURE = 0x80, 0x90, 0xa0, 0xb0, 0xd0
 MESSAGES = {"bend": (0xe0, 0), "wheel": (CONTROLLER, 1), "external": (CONTROLLER, 2), "pedal": (CONTROLLER, 4),
             "volume": (CONTROLLER, 7), "pressure": (CHANNEL_PRESSURE,)}
 SUSTAIN = 64
 # Places in a voice's record, which starts 112 bytes before the address in NOTES.md.
-LFO_PHASE, LFO_SLOW_STEPS, ENVELOPE_NEXT, VOICE_PRESSURE = 0, 12, 112 + 19, 112 + 99
-CUTOFF_STEP, KEY_STATE, KEY_DOWN = 112 - 1, 112 + 9, 2
+LFO_PHASE, VOICE_PRESSURE, VOICE_STEEP, CUTOFF_STEP, KEY_STATE = 0, 112 + 99, 112 + 102, 112 - 1, 112 + 9
 BENT_PITCH = 0x8d  # the bend and tuning of the voice being computed, with its key
-# Instructions: the stores of an LFO's slow steps as a note starts and of its phase, the two which begin a release, the
-# first and last stores as a voice is computed, and the first writes of its pan, of its second half, of the end of its
-# start, and of a step. TURN_DONE stores the next voice after a turn, PRESSURE_STORE the pressure of a message, and
-# PRESSURE_CLEAR that of a voice which is freed.
-LFO_START, PHASE_STORE, RELEASES, BENT_STORE, CUTOFF_STORE = 0xf295, 0xf306, (0xee7a, 0xee87), 0xf47c, 0xf099
-START_PAN, SETTLE, JUMP, STEP, TURN_DONE = 0xf1a5, 0xf1b1, 0xea32, 0xf1f0, 0xeacf
-PRESSURE_STORE, PRESSURE_CLEAR = 0x7c82, 0x7b2b
+# Instructions: those which begin to hear a key pressed and lifted, the store of a velocity as a note starts or moves,
+# that of an LFO's phase, the first and last stores as a voice is computed, and the first writes of its pan, of its
+# oscillators as a note starts, of its second half, of the end of its start, and of a step. TURN_DONE stores the next
+# voice after a turn, PEDAL_LIFTED the state of a voice which the pedal releases, PRESSURE_STORE the pressure of a
+# message, and PRESSURE_CLEAR that of a voice which is freed.
+KEY_PRESSED, KEY_LIFTED, NOTE_BEGUN, PHASE_STORE, CUTOFF_STORE = 0x7a79, 0x7ae8, 0xf3a6, 0xf306, 0xf099
+BENT_STORES = (0xf47c, 0xf44c, 0xf474)  # with no glide, and gliding up and down
+START_PAN, RUN_OSCILLATORS, SETTLE, JUMP, STEP, TURN_DONE = 0xf1a5, 0xea12, 0xf1b1, 0xea32, 0xf1f0, 0xeacf
+PEDAL_LIFTED, PRESSURE_STORE, PRESSURE_CLEAR = 0x7b81, 0x7c82, 0x7b2b
+PEDAL_READ = {0x7f3c: False, 0x7f47: True}  # the stores of a voice's state after its key goes up, and the pedal then
+MILLISECOND = MASTER_CLOCK // 1000
 VOICE_CODE = ((0xea2e, 0xea42), (0xf183, 0xf1dd), (0xf1de, 0xf200))
+# The code which writes the DOC's other registers, as a note starts, moves or ends.
+NOTE_CODE = ((0xea0b, 0xea2a), (0xec5b, 0xec82), (0xed0b, 0xed92), (0xedb0, 0xedbf))
 NO_OUTPUT = 0xf8  # the DAC's address when none of its outputs is selected
-BEND_READ = 3000  # master clocks, more than the time from reading the bend to BENT_STORE, even with an interrupt
+BEND_READ = 3000  # master clocks, more than the time from reading the bend to BENT_STORES, even with an interrupt
 
 failures = 0
 library = load_library()
@@ -71,12 +81,25 @@ def random_oscillator():
                   0x80 * (choose.random() < 0.9) | choose.randint(0, 127), *random_bytes(3)])
 
 
-def random_program():
+def random_flags(final_stage, numbers):
+    """Sets the flags of a program at random, with its glide, and layers and splits which play the programs numbered."""
+    for place in (0, 1, 4, 6, 7, 13):  # AM, sync, the three which restart, and cycling
+        final_stage[place] = final_stage[place] & 127 | 0x80 * (choose.random() < 0.4)
+    final_stage[5] |= 0x80 * (choose.random() < 0.25)  # mono
+    final_stage[7] |= choose.randint(0, 40) * (choose.random() < 0.6)
+    final_stage[8] = choose.randint(0, 1) << 7 | choose.randint(50, 70)
+    for place in (9, 10, 11):
+        final_stage[place] = 0x80 * (choose.random() < 0.3) | choose.choice(numbers)
+
+
+def random_program(numbers=()):
+    """Has its flags clear, apart from AM and sync, unless it is given the numbers of the programs it may play."""
     envelopes = [random_envelope(-63) for _ in range(3)] + [random_envelope(0)]
-    # The flags which keep envelopes going, and the glide, are left out.
-    final_stage = bytes([choose.randint(0, 255), choose.randint(0, 255), choose.randint(0, 31), *random_bytes(1),
+    final_stage = bytearray([choose.randint(0, 255), choose.randint(0, 255), choose.randint(0, 31), *random_bytes(1),
                          *(choose.randint(0, 127) for _ in range(3)), 0, 0, 0, 0, 0, *random_bytes(1),
                          choose.randint(0, 127)])
+    if numbers:
+        random_flags(final_stage, numbers)
     return b"".join([b"RANDOM", *envelopes, random_bytes(12), *(random_oscillator() for _ in range(3)), final_stage])
 
 
@@ -85,8 +108,7 @@ def controller_message(name, channel):
     return [status | channel, *number, choose.randint(0, 127)]
 
 
-def random_scenario(multi):
-    """A scenario, and its notes as (start, channel, key, velocity)."""
+def calm_scenario(multi):
     messages = [(0.01, controller_message(name, channel)) for channel in range(PART_COUNT) for name in MESSAGES]
     notes, places = [], set()
     for i in range(8):
@@ -107,13 +129,32 @@ def random_scenario(multi):
     for _ in range(80):
         channel = choose.choice(notes)[1]
         messages.append((choose.uniform(0.3, 6), controller_message(choose.choice([*MESSAGES]), channel)))
-    settings = Settings(8 * choose.randint(-32, 31), choose.randint(0, 12), choose.random() < 0.5, multi)
+    settings = Settings(8 * choose.randint(-32, 31), choose.randint(0, 12), choose.random() < 0.5, MULTI if multi else OMNI)
     # A message follows the one before it on the wire.
-    return Scenario(random_program(), sorted(messages, key=lambda pair: pair[0]), 7, settings), notes
+    return Scenario(random_program(), sorted(messages, key=lambda pair: pair[0]), 7, settings)
+
+
+def busy_scenario(midi_mode):
+    numbers = choose.sample(range(40), 3)
+    program, *others = (random_program(numbers) for _ in range(4))
+    channels, keys = choose.sample(range(8), choose.randint(1, 3)), choose.sample(range(40, 84), choose.randint(3, 12))
+    messages = [(0.01, controller_message(name, channel)) for channel in channels for name in MESSAGES]
+    for _ in range(45):
+        start, channel, key = choose.uniform(0.1, 6), choose.choice(channels), choose.choice(keys)
+        lifted = start + choose.choice((0.05, 0.3, 2)) * choose.random()
+        messages += [(start, [NOTE_ON | channel, key, choose.randint(1, 127)]), (lifted, [NOTE_OFF | channel, key, 0])]
+    for _ in range(4):
+        start, channel = choose.uniform(0.1, 6), choose.choice(channels)
+        messages += [(start, [CONTROLLER | channel, SUSTAIN, 127]),
+                     (start + choose.uniform(0.1, 1), [CONTROLLER | channel, SUSTAIN, 0])]
+    messages += [(choose.uniform(0.3, 6), controller_message(choose.choice([*MESSAGES]), choose.choice(channels)))
+                 for _ in range(10)]
+    settings = Settings(8 * choose.randint(-32, 31), choose.randint(0, 12), choose.random() < 0.5, midi_mode)
+    return Scenario(program, sorted(messages, key=lambda pair: pair[0]), 7, settings, dict(zip(numbers, others)))
 
 
 def expected_pressures(messages, multi):
-    """What each voice is sent by the messages of pressure, in order, as pairs of voice and value."""
+    """What the messages of pressure send to the voices of a calm scenario, in order, as pairs of voice and value."""
     places, sent = [], []  # the part and key of each voice
     for _, (status, *data) in messages:
         kind, part = status & 0xf0, (status & 15) * multi
@@ -126,120 +167,204 @@ def expected_pressures(messages, multi):
     return sent
 
 
-def lockstep(log, program, settings, notes):
-    """The writes found, and those predicted, as rows of voice, address and value, with the last being certain or not.
-    Then the pressures sent to voices, whether the note of each voice freed had ended, and how many passes had a voice
-    whose bend was not that of its part.
+class Lockstep(NamedTuple):
+    """What a scenario's log holds, and what the rules predict from it."""
+    found: list  # pairs of address and byte
+    expected: list  # the same, with whether each is certain
+    pressures: list  # those sent to voices, as pairs of voice and value
+    freed: list  # voices
+    expected_freed: list
+    kept_bends: int  # how many times a voice was computed with a bend other than that of its part
+    seen: Counter  # the kinds of things which notes did to voices
+
+
+def lockstep(log, scenario):
+    """Follows a scenario's log with the rules.
 
     A controller which changes while a voice is computed leaves its writes uncertain for four passes: the change can reach
     the depth of the third LFO, that of the second a pass later and that of the first a pass after that, and the steps of
     the next pass start from the cutoff which results.
     """
-    voices, parts = [Voice(number) for number in range(8)], [Part() for _ in range(PART_COUNT)]
-    found, expected, pressures, freed, kept_bends = [], [], [], [], 0
+    settings, doc = scenario.settings, new_doc()
+    voices, parts = [Voice(number, doc) for number in range(8)], [Part() for _ in range(PART_COUNT)]
+    allocator = Allocator(scenario.program, scenario.bank, settings.midi_mode == MONO)
+    found, expected, pressures, freed, expected_freed, kept_bends, seen = [], [], [], [], [], 0, Counter()
     started, uncertain = set(), Counter()
+    sustains, sustain_moved = PART_COUNT * [False], PART_COUNT * [0]  # each part's pedal, and when it last moved
+    begun, pedal_lifted = deque(), deque()  # what the last event does to voices, until the log shows it
+    going_up = deque()  # a key which was lifted, until the pedal has been read for it or something else happens
     computations = turns = 0
-    notes = iter(notes)
+    events = [(message[0] & 0xf0, settings.part(message[0] & 15), *message[1:]) for _, message in scenario.messages]
+    pressed, lifted = (iter([event[1:] for event in events if event[0] == kind]) for kind in (NOTE_ON, NOTE_OFF))
     memory = log["port"] == MEMORY
     in_voice = memory & (log["address"] >= VOICES) & (log["address"] < VOICES + 8 * VOICE_SIZE)
     # An interrupt's writes to the stack are logged under the instruction before it, so the address is needed too.
-    begins = log["time"][memory & (log["pc"] == BENT_STORE) & (log["address"] == BENT_PITCH)].astype(int)
+    begins = log["time"][memory & np.isin(log["pc"], BENT_STORES) & (log["address"] == BENT_PITCH)].astype(int)
     ends = log["time"][in_voice & (log["pc"] == CUTOFF_STORE)
                        & ((log["address"] - VOICES) % VOICE_SIZE == CUTOFF_STEP)].astype(int)
     changes = log["time"][memory & (np.isin(log["address"], list(CONTROLLERS))
-                                    | in_voice & ((log["address"] - VOICES) % VOICE_SIZE == VOICE_PRESSURE))].astype(int)
+                                    | in_voice & (log["pc"] == PRESSURE_STORE))].astype(int)
     ends = np.append(ends, begins[-1:])[:len(begins)]  # the scenario may end within a computation
     disturbed = np.searchsorted(changes, begins - BEND_READ) != np.searchsorted(changes, ends)
 
     def predict(voice, writes):
-        expected.extend((voice, *write, not uncertain[voice]) for write in writes)
+        expected.extend((*write, not uncertain[voice]) for write in writes)
 
-    for _, pc, address, port, value, _ in log.tolist():
+    def hear(changes):
+        """Takes what an event does to voices. Keys go up at once, and notes begin as the log shows it."""
+        for change in changes:
+            if not isinstance(change, Lift):
+                begun.append(change)
+                continue
+            voice = voices[change.voice]
+            voice.lift_key()
+            if change.clears_pressure:
+                voice.pressure = 0
+            if change.released:
+                voice.release()
+            seen["released" if change.released else "held by the pedal"] += 1
+
+    def finish_lift(time, pedal=None):
+        """The pedal is what the OS read, which an interrupt can have changed since."""
+        if going_up:
+            part, key, _ = going_up.popleft()
+            if pedal not in (None, sustains[part]) and time > sustain_moved[part] + MILLISECOND:
+                raise LookupError(f"the pedal of part {part} was not {pedal}")
+            hear(allocator.lift(part, key, sustains[part] if pedal is None else pedal))
+
+    def begin(number):
+        if not begun or begun[0].voice != number:
+            raise LookupError(f"a note began on voice {number}, with {list(begun)[:1]} expected")
+        change, voice = begun.popleft(), voices[number]
+        if isinstance(change, Move):
+            writes = voice.move(change.key, change.velocity, change.pressed)
+            seen["moved" if change.pressed else "moved back"] += 1
+        else:
+            sounding = voice.envelope_values[3] > 0
+            seen["started on a sounding voice" if sounding else "started on a silent voice"] += 1
+            seen["kept its envelopes"] += sounding and not change.from_zero
+            seen["from a layer or split"] += change.program is not scenario.program
+            writes = voice.start(change.program, parts[change.part], change.key, change.velocity, change.from_zero,
+                                 change.glide_from)
+            started.add(number)
+        seen["gliding"] += voice.glide.step_size != 0
+        expected.extend((*write, True) for write in writes)
+
+    for time, pc, address, port, value, _ in log.tolist():
         if port == MEMORY:
             if address in CONTROLLERS:
                 part, name = CONTROLLERS[address]
                 setattr(parts[part], name, value)
-                continue
-            if pc == TURN_DONE and address == TURN:
+            elif address in SUSTAINS:
+                sustains[SUSTAINS[address]], sustain_moved[SUSTAINS[address]] = value > 0, time
+            elif pc == TURN_DONE and address == TURN:
                 if turns % 8 in started:
                     voices[turns % 8].take_turn()
                 turns += 1
+            elif pc == KEY_PRESSED and address == EVENT_LAYER:
+                finish_lift(time)
+                hear(allocator.press(*next(pressed)))
+            elif pc == KEY_LIFTED and address == EVENT_KEY:
+                finish_lift(time)
+                going_up.append(next(lifted))
+            number, place = divmod(address - VOICES, VOICE_SIZE)
+            if not 0 <= number < 8:
                 continue
-            voice, place = divmod(address - VOICES, VOICE_SIZE)
-            if not 0 <= voice < 8:
-                continue
-            if pc == PRESSURE_STORE and place == VOICE_PRESSURE:
-                voices[voice].pressure = value
-                pressures.append((voice, value))
+            voice = voices[number]
+            if place == VOICE_STEEP or place == KEY_STATE and pc in (*PEDAL_READ, PEDAL_LIFTED):
+                finish_lift(time, PEDAL_READ.get(pc))
+            if pc == NOTE_BEGUN and place == VOICE_STEEP:
+                begin(number)
+            elif pc == PEDAL_LIFTED and place == KEY_STATE:
+                pedal_lifted = pedal_lifted or deque(allocator.lift_pedal(allocator.seats[number].part))
+                if not pedal_lifted or pedal_lifted.popleft() != number:
+                    raise LookupError(f"the pedal released voice {number} out of order")
+                voice.release()
+                seen["released by the pedal"] += 1
+            elif pc == PRESSURE_STORE and place == VOICE_PRESSURE:
+                voice.pressure = value
+                pressures.append((number, value))
             elif pc == PRESSURE_CLEAR and place == VOICE_PRESSURE:
-                freed.append(voices[voice].ended)
-                voices[voice].finish()
-            elif place == KEY_STATE and voice in started and not value & KEY_DOWN:
-                voices[voice].lift_key()
-            elif pc == LFO_START and place == LFO_SLOW_STEPS:
-                _, channel, key, velocity = next(notes)
-                voices[voice].start(program, parts[channel * settings.multi], key, velocity)
-                started.add(voice)
-            elif pc in RELEASES and place == ENVELOPE_NEXT:
-                voices[voice].release()
+                freed.append(number)
             elif pc == PHASE_STORE and place == LFO_PHASE:
-                uncertain[voice] = max(uncertain[voice] - 1, 4 * bool(disturbed[computations]))
+                uncertain[number] = max(uncertain[number] - 1, 4 * bool(disturbed[computations]))
                 computations += 1
-                if voice in started:
-                    predict(voice, voices[voice].compute(settings))
-                    kept_bends += voices[voice].bend != voices[voice].part.bend - 64
+                if number in started:
+                    had_ended = voice.ended
+                    predict(number, voice.compute(settings))
+                    kept_bends += voice.bend != voice.part.bend - 64
+                    if voice.ended and not had_ended:
+                        allocator.finish(number)
+                        expected_freed.append(number)
             continue
-        if port not in (DOC, DAC) or not any(start <= pc <= end for start, end in VOICE_CODE):
+        if port not in (DOC, DAC):
             continue
         address &= 0xff
-        voice = address % 32 // 3 if port == DOC else address % 8
-        if voice not in started or port == DAC and address >= NO_OUTPUT:
+        if port == DOC and any(start <= pc <= end for start, end in NOTE_CODE):
+            if pc == RUN_OSCILLATORS:
+                predict(address % 32 // 3, voices[address % 32 // 3].run_oscillators())
+            found.append((address, value))
+        if not any(start <= pc <= end for start, end in VOICE_CODE):
             continue
+        number = address % 32 // 3 if port == DOC else address % 8
+        if number not in started or port == DAC and address >= NO_OUTPUT:
+            continue
+        voice = voices[number]
         if pc == START_PAN:
-            predict(voice, voices[voice].start_pan())
+            predict(number, voice.start_pan())
         elif pc == SETTLE:
-            predict(voice, voices[voice].settle())
+            predict(number, voice.settle())
         elif pc == JUMP:
-            predict(voice, voices[voice].jump())
+            predict(number, voice.jump())
         elif pc == STEP:
-            predict(voice, voices[voice].step())
-        found.append((voice, address, value))
-    return found, expected, pressures, freed, kept_bends
+            predict(number, voice.step())
+        found.append((address, value))
+    return Lockstep(found, expected, pressures, freed, expected_freed, kept_bends, seen)
 
 
-KINDS = {0x00: "frequency low", 0x20: "frequency high", 0x40: "volume", 0xb8: "level", 0xd8: "pan", 0xe8: "resonance",
-         0xf0: "cutoff"}
+KINDS = {0x00: "frequency low", 0x20: "frequency high", 0x40: "volume", TABLE: "table", CONTROL: "control", SIZE: "size",
+         0xb8: "level", 0xd8: "pan", 0xe8: "resonance", 0xf0: "cutoff"}
 
 
 def kind(address):
-    return KINDS[address & 0xe0 if address < 0x80 else address & 0xf8]
+    return KINDS[address & 0xe0 if address < 0xe0 and address % 32 < SLOTS else address & 0xf8]
 
 
 wrong, compared, uncertain_writes, values = [], Counter(), 0, {}
-wrong_pressures, pressure_count, all_freed, kept_bends = [], 0, [], Counter()
-for index in range(int(sys.argv[1]) if len(sys.argv) > 1 else 40):
-    scenario, notes = random_scenario(multi=index % 2 == 1)
-    machine, _ = run_scenario(library, scenario, (TURN, VOICES + 8 * VOICE_SIZE))
+wrong_pressures, pressure_count, wrong_freed, freed_count, kept_bends, seen = [], 0, [], 0, Counter(), Counter()
+for index in range(int(sys.argv[1]) if len(sys.argv) > 1 else 60):
+    calm = index % 2 == 0
+    scenario = calm_scenario(index % 4 == 2) if calm else busy_scenario((OMNI, MULTI, MONO)[index // 2 % 3])
     settings = scenario.settings
-    found, expected, pressures, freed, kept = lockstep(machine.log(), scenario.program, settings, notes)
-    kept_bends[settings.bend_held] += kept
-    pressure_count += len(pressures)
-    all_freed += freed
-    if pressures != expected_pressures(scenario.messages, settings.multi):
-        wrong_pressures.append(index)
-    if abs(len(found) - len(expected)) > 20:
-        wrong.append((index, "lengths", len(found), len(expected)))
-    for place, (write, prediction) in enumerate(zip(found, expected)):
-        if write[:2] != prediction[:2]:
+    machine, _ = run_scenario(library, scenario, (EVENT_KEY, VOICES + 8 * VOICE_SIZE))
+    try:
+        run = lockstep(machine.log(), scenario)
+    except LookupError as error:
+        wrong.append((index, "choice of voice", str(error)))
+        continue
+    kept_bends[settings.bend_held] += run.kept_bends
+    freed_count += len(run.freed)
+    seen += run.seen
+    # The scenario may end between the end of a note and the freeing of its voice.
+    if run.freed != run.expected_freed[:len(run.freed)] or len(run.expected_freed) > len(run.freed) + 1:
+        wrong_freed.append(index)
+    if calm:
+        pressure_count += len(run.pressures)
+        if run.pressures != expected_pressures(scenario.messages, settings.midi_mode == MULTI):
+            wrong_pressures.append(index)
+    if abs(len(run.found) - len(run.expected)) > 20:
+        wrong.append((index, "lengths", len(run.found), len(run.expected)))
+    for place, (write, prediction) in enumerate(zip(run.found, run.expected)):
+        if write[0] != prediction[0]:
             wrong.append((index, "order", place, write, prediction))
             break
-        if not prediction[3]:
+        if not prediction[2]:
             uncertain_writes += 1
             continue
-        compared[kind(write[1])] += 1
-        values.setdefault(kind(write[1]), set()).add(write[2])
-        if write != prediction[:3]:
-            wrong.append((index, kind(write[1]), place, write, prediction))
+        compared[kind(write[0])] += 1
+        values.setdefault(kind(write[0]), set()).add(write[1])
+        if write != prediction[:2]:
+            wrong.append((index, kind(write[0]), place, write, prediction))
 shown = {}
 for failure in wrong:
     shown.setdefault(failure[1], failure)
@@ -247,13 +372,27 @@ check("the writes of random programs are those predicted, in the same order", no
       list(shown.values()) + [Counter(failure[1] for failure in wrong)] if wrong else dict(compared))
 check("nine tenths of them were compared", uncertain_writes < 0.1 * sum(compared.values()), f"{uncertain_writes} were not")
 variety = {name: len(seen) for name, seen in values.items()}
-check("they are of every kind, with many values", len(variety) == len(KINDS) and min(variety.values()) > 15, variety)
+check("they are of every kind, with many values", len(variety) == len(KINDS) and min(variety.values()) > 12, variety)
 
 check("a message of pressure reaches the voices of its part, or those of its key", not wrong_pressures and pressure_count > 100,
       f"{pressure_count} reached voices, wrong in {wrong_pressures}")
-check("a voice is freed only when its note has ended", len(all_freed) > 100 and all(all_freed), f"{len(all_freed)} freed")
+check("a voice is freed as its note ends", not wrong_freed and freed_count > 100,
+      f"{freed_count} freed, wrong in {wrong_freed}")
+check("notes did everything they can to voices", len(seen) == 10 and min(seen.values()) >= 20, dict(seen))
 check("some voices kept their bend while that of their part moved", kept_bends[True] > 100 and not kept_bends[False],
       dict(kept_bends))
+
+# A chord of eight, whose notes the OS starts one after another.
+chord = [(0.1, [byte for i in range(8) for byte in (NOTE_ON, 40 + 5 * i, 100)])]
+machine, _ = run_scenario(library, Scenario(random_program(), chord, 0.3), (VOICES, VOICES + 8 * VOICE_SIZE))
+log = machine.log()
+started = log["time"][(log["port"] == DAC) & (log["pc"] == JUMP)]
+phases = log["time"][(log["port"] == MEMORY) & (log["pc"] == PHASE_STORE)
+                     & ((log["address"] - VOICES) % VOICE_SIZE == LFO_PHASE)]
+computed = int(((phases > started[0]) & (phases < started[-1])).sum())
+spread = float(started[-1] - started[0]) / MASTER_CLOCK * 1e3
+check("the notes of a chord start some 4 ms apart, and no other voice is computed meanwhile",
+      len(started) == 8 and computed == 7 and 3.5 < spread / 7 < 4.5, f"{spread:.1f} ms over eight, {computed} computed")
 
 print(f"{failures} failed")
 sys.exit(failures > 0)

@@ -28,7 +28,7 @@
 
 1. A **scenario** is a program, a script of timed MIDI events, a duration and the settings of the instrument, which are defined under Parts. The **reference stream** of a scenario is the write stream which the firmware oracle logs for it.
 
-1. The program of a scenario is sent to the OS as a SysEx dump of a single program, with the OS set to admit SysEx. It arrives in the edit buffer, and the notes which follow play it.
+1. The program of a scenario is sent to the OS as a SysEx dump of a single program, with the OS set to admit SysEx. It arrives in the edit buffer, and the notes which follow play it. A scenario whose program has a layer or a split also has the other programs which these play, and they are written into the OS's bank in memory.
 
 1. A scenario starts with the first round of service passes to begin at least 0.5 s after its program is sent. A round is defined in the next section. The times of the scenario's MIDI events, and of the writes in its reference stream, are counted from there.
 
@@ -64,7 +64,7 @@
 
 1. The rules of the control half are read from the code of the ROM, and stated here in our own terms. The control half is written from these statements.
 
-1. A rule is **confirmed** when it predicts, pass by pass, the values which the ROM holds in memory or writes as it runs. The rules of the envelopes and LFOs below are confirmed, and so are those of the next two sections.
+1. A rule is **confirmed** when it predicts, pass by pass, the values which the ROM holds in memory or writes as it runs. The rules of the envelopes and LFOs below are confirmed, and so are those of the next three sections.
 
 1. The value of an envelope has 8 fractional bits. It moves in **segments**, each a straight line to a target in a number of passes, which a table at `$FF1D` gives for each time setting from 0 to 63.
 
@@ -74,7 +74,9 @@
 
 1. The three levels of an envelope are scaled as the note starts. With *V* the table's entry for the velocity, and *D* the byte *B* without its lowest bit, the scale is 255 − *B* + *DV*/128, in units of 1/256.
 
-1. A note on a free voice starts its envelopes from 0. Each then goes through three segments, to the scaled levels L1, L2 and L3 in the times T1, T2 and T3, and holds the last.
+1. As a note starts, its envelopes start from 0 or from the values they have, as the section on notes says. Each then goes through three segments, to the scaled levels L1, L2 and L3 in the times T1, T2 and T3, and holds the last.
+
+1. With the CYCLE flag an envelope holds nothing: its release follows its third segment, unless that ended at 0. The release of the note then has no effect.
 
 1. The times are shortened as the note starts. T1 loses T1V × *V*/128, with *V* always from the linear table. T2 and T3 lose TK × (key − 36)/128 for keys above 36.
 
@@ -96,7 +98,7 @@
 
 1. Velocity as a modulation source is the velocity of the note itself, unchanged. The source VEL-X is its entry in the steep table.
 
-1. A note ends when its fourth envelope arrives at 0, either by its release or in its third segment. Its resonance and the modulation of its pan are then 0.
+1. A note ends when its fourth envelope arrives at 0, either by its release or in its third segment. Its resonance and the modulation of its pan are then 0, its oscillators are halted, and its voice is free.
 
 ## Parts
 
@@ -111,13 +113,68 @@
 1. The SQ-80 has nine parts: one for its base MIDI channel, and one for each track of the sequencer. Its MIDI mode decides which parts are played by MIDI:
    - in `OMNI` and `POLY`, the first part alone;
    - in `MULTI`, the first part and those of the tracks, each on its own channel;
-   - in `MONO`, the parts of the tracks on eight consecutive channels, each playing one note at a time.
+   - in `MONO`, the parts of the tracks on eight consecutive channels, each playing one note at a time in each zone.
 
 1. The control half has as many parts as its host asks for: one by default, or one for each MIDI channel. The second gives each channel its own bend and its own modulation of the filter, as `MULTI` and `MONO` do.
 
-1. A voice has a pressure of its own. It is that of the part as the note starts. A message of channel pressure then sets it in all voices of the part, and one of key pressure in those of the part which play the key. It returns to 0 soon after the note ends.
+1. A voice has a pressure of its own. It is that of the part as the note starts. A message of channel pressure then sets it in all voices of the part, and one of key pressure in those of the part which play the key. It returns to 0 as the note ends.
 
 1. With the setting `HELD`, only a voice whose key is down follows the bend of its part. Once the key is up, the voice keeps the last bend it took, even while the sustain pedal holds its note. A change to the tuning or to the range still reaches it.
+
+## Notes
+
+1. A note plays one program or two. The second is the **layer**, which a flag of the first program calls for by its number in the bank. The two notes of a layered key have a voice each, and share a part.
+
+1. A program can have a **split** at a key, with a second program for the keys on one side of it, from the split key up or below it. That program can have a layer of its own. The flags of the second program and of the layers for layers and splits are ignored.
+
+1. Each side of the split of a part is a **zone**. A zone remembers its last key, and the keys held in it, up to four. A fifth key held drops the oldest.
+
+1. A voice is **free**, **held** while its key is down, or **lifted** from then until its note ends. A lifted voice is in its release, or waits for the sustain pedal to come up. The voices of each kind are kept in the order in which they became so, and the first is taken first.
+
+1. A key which is pressed takes a free voice. If the same key of the same part has a lifted voice, that voice is taken instead in any of three cases:
+   - the program's VC flag is set;
+   - the key has a second lifted voice, in which case the older is taken;
+   - no voice is free.
+
+1. If no voice is found so, one is **stolen**: the first of the lifted voices, or if there are none, the first of the held. Both programs of a layered key look for a voice before either steals one.
+
+1. A voice taken for the same key keeps the values of its envelopes, unless the ENV flag sets them to 0. A free or stolen voice starts them from 0. The LFOs start in every case.
+
+1. A main note and a layer are told apart when a voice is looked for by its key. A layer which the pedal releases counts as a main note from then on.
+
+1. A **mono** note is one whose program has the MONO flag, or any note in the MIDI mode `MONO`. A zone has one voice for its mono notes, and another for those of its layer:
+   - if that voice is held, the note **moves**: it changes its key and velocity and goes on, without restarting its envelopes, LFOs or oscillators;
+   - if it is lifted, it is taken as for the same key above;
+   - if there is none, a free voice is taken, or one is stolen.
+
+1. When the newest key of a zone goes up while others are held, a mono note moves back to the newest of those, with its velocity unchanged. When another goes up, nothing is heard. In the MIDI mode `MONO` a note does not move back: it is released when its own key goes up.
+
+1. The end of a mono note empties its zone of held keys. A note which steals the voice of a mono note does the same when it ends.
+
+1. In a **glide** the pitch of a voice goes in a straight line to the key of its note. Its step comes from the program's GLIDE time by the tables of the envelopes. The key as a modulation source, and the keyboard tracking of the filter, follow the glide. The scaled key, source 10, does not.
+
+1. A glide starts from a place which depends on how the note came to its voice:
+
+   | Note | Starts from |
+   |---|---|
+   | which moves | the pitch the voice has |
+   | started with the MONO flag | its own key, so that there is no glide |
+   | started in the mode `MONO`, on a stolen voice | the last key of the zone |
+   | started in the mode `MONO`, on any other | the pitch the voice has |
+   | any other, on a stolen voice | its own key, so that there is no glide |
+   | any other | the last key of the zone |
+
+1. As a note starts, the OS writes for each oscillator its wave table, the bank bit in the control register of the slot before, its table size, and its control register. It computes the voice, and then sets the oscillators running. The first is given the mode of sync and AM, if the program has either flag.
+
+1. An oscillator is halted and returned to the start of its wave as a note starts if the OSC flag is set, or if its wave is one of the one-shots, from number 54 up. A one-shot also does this to the oscillators after it in the program. The others go on from their phase.
+
+1. A note which moves is given waves for its new key only if that is above the pitch the voice has.
+
+1. The level and cutoff are written last. On a voice which was sounding, the new waves, pitches and volumes are thus heard for up to 2.5 ms with the old level and cutoff, and then these jump. The OS does nothing to soften this.
+
+1. The start of a note takes 3.5 to 4 ms of the processor's time, during which no other voice is computed. The notes of a chord thus start one after another, some 4.1 ms apart, and the last of eight comes 29 ms after the first. The envelopes and LFOs of the voices already sounding stand still meanwhile.
+
+1. The delay of a single note, from the end of its MIDI message to its level, is 4.2 to 6.1 ms. In this 0.5 to 2.4 ms go on receiving the message and waiting for the voice loop to pause, 0.3 ms on finding a voice, and the rest on starting it.
 
 ## Modulation
 
@@ -130,7 +187,7 @@
    | 0 to 2 | outputs of the LFOs | −128 to 127 |
    | 3 to 6 | values of the envelopes, without their fractional bits | −128 to 127 |
    | 7, 8 | velocity, and its entry in the steep table | 0 to 127 |
-   | 9 | key | 0 to 127 |
+   | 9 | key, which follows a glide | 0 to 127 |
    | 10 | 4 × (key − 64), for keys limited to between 32 and 95 | −128 to 124 |
    | 11 to 13 | the wheel, the pedal and the external controller, of the part | 0 to 127 |
    | 14 | pressure, of the voice | 0 to 127 |
@@ -337,11 +394,13 @@
 1. Is a clock which counts cycles exact enough for a whole scenario? An error of 0.1% comes to more than half a pass in 8 s.
 1. Does a voice of the plugin have a calibration other than 0?
 1. Is there an audible lag between the filter and the amplifier, whose steps are 20 µs apart, and the pitch and volume, which come up to 3 ms before or after?
-1. How is the delay from a MIDI note to its oscillators' start made up? It was 2.2 to 4.5 ms over 150 single notes on the OS's first program.
-1. How does the firmware steal voices, and does it click? The envelopes of a stolen voice seem to go on from their values, unless a flag of the program sets them to 0.
-1. How are layers and splits handled, given that a plugin instance has one program? In the OS the two notes of a layer seem to share a part and have a program each.
+1. Does the plugin offer layers and splits, given that an instance has one program? The control half has them, as the OS does. SQ8L loses them when it converts a program. One way with no change to the editor is to keep them on import, and to take the other programs from the same bank.
+1. Does the plugin keep the spread of a chord, or can its notes start together? The control half has the spread, as the OS does.
+1. Is the 4.1 ms between the notes of a chord true of a real SQ-80? A recording of a chord would show it.
+1. Does a stolen voice click to the ear, and is SQ8L's fade of 5 ms offered as an extension?
+1. How are voices beyond eight chosen? The rules for notes hold for any number, but the OS's lists have eight.
 1. With a part for each channel, a channel can start a new note while an old one is in its release. Is the bend then `HELD` by default, so that the old note stays in tune?
-1. Does `MONO` on the SQ-80 matter to us beyond its parts, given that each of its channels plays one note at a time?
+1. Does the plugin offer the MIDI mode `MONO`, for controllers which send each note on a channel of its own?
 1. What timing tolerance is inaudible, and how do we find out?
 1. How much of `ModFollower` already agrees with the ROM?
 

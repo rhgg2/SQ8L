@@ -54,9 +54,11 @@ class EnvelopeSettings:
         self.attack_velocity, self.keyboard = settings[8:]
 
 
-def note(settings, key, velocity):
-    """The value in each pass from the start of a note on a free voice until its envelope is sustained."""
-    value = 0
+def note(settings, key, velocity, value=0, cycles=False):
+    """The value in each pass from the start of a note until its envelope is sustained, or ends if it cycles.
+
+    The envelope starts from the value given.
+    """
     loudness = 2 * byte((STEEP_VELOCITY if settings.steep else LINEAR_VELOCITY) + velocity)
     scale = 255 - (2 * settings.velocity_depth + settings.steep) + (2 * settings.velocity_depth * loudness >> 8)
     attack_cut = settings.attack_velocity * 2 * byte(LINEAR_VELOCITY + velocity) >> 8
@@ -64,6 +66,8 @@ def note(settings, key, velocity):
     for level, time, cut in zip(settings.levels, settings.times, (attack_cut, key_cut, key_cut)):
         for value in segment(value, level * scale >> 8, max(time - cut, 0)):
             yield value
+    if cycles and value >> 8:
+        yield from release(settings, value)
 
 
 def release(settings, value):

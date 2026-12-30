@@ -17,7 +17,7 @@ from firmware import Settings, factory_programs, load_library
 from levels import os_cutoffs, os_levels, os_volumes, port_cutoffs, port_levels
 from rules import LINEAR_VELOCITY, Lfo, byte
 from sound import load_renderer, read_wave_rom
-from voice import EXTERNAL, KEY, KEY_SCALED, OFF, PEDAL, PRESSURE, STEEP, VOLUME_TABLE, WHEEL, Part, Voice
+from voice import EXTERNAL, KEY, KEY_SCALED, OFF, PEDAL, PRESSURE, STEEP, VOLUME_TABLE, WHEEL, Part, Voice, new_doc
 
 FINAL_LEVEL = 0x58
 ENVELOPE_2_VELOCITY = 0x17
@@ -148,8 +148,8 @@ def port_voice(program, key, messages):
 
 def os_voice(program, key, part):
     """The same by the OS's rules, with its pan on SQ8L's scale."""
-    voice = Voice(0)
-    voice.start(program, part, key, 100)
+    voice = Voice(0, new_doc())
+    voice.start(program, part, key, 100, from_zero=True, glide_from=key)
     writes = [value for _, value in voice.compute(Settings())]
     return ([low | high << 8 for low, high in zip(writes[::3], writes[1::3])], voice.volumes, voice.cutoff_goal,
             (voice.pan_goal >> 1) - 64)

@@ -14,6 +14,7 @@ evidence stays here.
 | `firmware/firmware.py`, `tests/test_firmware.py` | boots OS 1.8 and logs its writes |
 | `firmware/rules.py`, `tests/test_rules.py` | the rules of the envelopes and LFOs, confirmed on random programs |
 | `firmware/voice.py`, `tests/test_voice.py` | the rules from the modulation sources to the bytes written, confirmed in lockstep with the OS |
+| `firmware/notes.py`, `tests/test_voice.py` | the rules which give notes to voices, confirmed in the same run |
 | `firmware/disassemble.py` | disassembles the ROM, and finds bytes and the uses of an address in it |
 | `sound/play.py`, `tests/test_sound.py` | plays the ROM's writes through the reference sound half |
 | `sound/compare.py` | the same against the SQ8L engine, with an optional variant of `sound.cpp` |
@@ -42,7 +43,9 @@ apart from `$4070`. `firmware.py` can log the writes to a range of memory, with 
 | `$F23B` | the turn: one step of delay or drift for each LFO of one voice, whose number is in `$61` |
 | `$F265`, `$F2D6` | start an LFO, and advance it by one pass |
 | `$F332`, `$F343`, `$F36B` | a turn with rising depth, with falling depth, and with drift |
-| `$E9E9`, `$E9E4` | start a note on a free voice, and on one which may keep its envelopes' values |
+| `$E9E9`, `$E9E4` | start a note with its envelopes from 0, and with their values kept unless the ENV flag is set |
+| `$F37E` | moves a mono note to another key |
+| `$F429`, `$F451`, `$F479` | a pass of a glide up, of one down, and of none; `107,y` points to one |
 | `$F38B` | looks up a note's velocity in both tables, and starts its glide |
 | `$EB48` | sets the table of the 16 modulation sources, at `$68` in RAM, and a voice's pointers into it |
 | `$ECB3`, `$ED0B` | an oscillator's sources and amounts, and its wave and tuning for the key |
@@ -81,7 +84,14 @@ and its key at 97. In a voice's record the pressure is at 99, the calibration at
 which keeps the envelopes cycling is bit 7 of 91.
 
 In the low ROM, bank 2 gives notes and pressure to voices: `$7DE4` points a voice to its part, `$7C65` stores a message
-of pressure, `$7B2B` frees a voice and clears its pressure, and `$7B62` lifts the sustain pedal.
+of pressure, `$7B2B` frees a voice and clears its pressure, and `$7B62` lifts the sustain pedal. `$7A52` hears a key
+pressed and `$7AE1` one lifted. `$7B90` finds the programs which a key plays, `$7D2B` looks for a voice, `$7E0E` does so
+for a mono note, and `$7E84` steals one.
+
+The lists of voices are linked through bytes 0 to 3 of their records. The heads and tails of the free, held and lifted
+lists are at `$44`, `$48` and `$4C`. The two zones of a part are at its bytes 15 and 21: four keys, their count, and the
+last key. In a voice's record bit 7 of byte 9 marks a layer and bit 7 of byte 8 a mono note, and 103 to 106 are the
+pitch and step of a glide. `$DF` is a setting which sends notes that find no voice to MIDI instead of stealing.
 
 In the low ROM, bank 1 has the zones of each wave at `$7000`, 16 to a wave and 8 keys to a zone, and the settings of a
 zone at `$74B0`. Bank 7 is the table of frequencies.
@@ -174,20 +184,46 @@ right order, nearly all of them end in a zero byte at the end of their table.
 
 1. The test runs the rules in lockstep with the OS. The log gives the schedule, and the program, settings, notes and
    controllers give the values. Over 300 random programs, 19.8 million writes were the ones predicted, in the same order.
+   Two of 240 programs run later differed in the wave table or size of an oscillator with a low key, which had not been
+   compared before. The ROM's sums there have 8 bits, and lose their carry.
 1. A controller can change while a voice is computed, after some of its parameters have been found. The writes of that
    voice are left out for four passes, as the change can go from LFO to LFO through their depths. This was 7% of them.
    With two passes, 3 cutoffs in 200 programs were off by one for this reason.
 1. Half of the programs were played in `MULTI`, on nine channels with a part each, and half in `OMNI`. The tuning, the
    range of the bend and `HELD` were random, and half of the notes were held by the sustain pedal after their keys.
-1. The settings are put in memory before a scenario, and so are the channels' parts. The panel was not used, and the
-   mode `MONO` was read in the code but not run.
+1. The settings are put in memory before a scenario, and so are the channels' parts. The panel was not used.
 1. That a voice's pressure is cleared as it is freed was missed in reading, and found by the test.
 1. The log gives an interrupt's writes to the stack the address of the instruction before it. A mark taken from the log
    thus needs the address written as well as the instruction.
 1. A sum of pitches below −32768 wraps to a high pitch. A pitch in the lowest 1/16 semitone reads the registers of the
    floppy controller, which come before the table of frequencies. They are 0 in the oracle.
-1. Not confirmed: a calibration other than 0, a number of the external controller other than 2, and the flags of the
-   program for glide, mono, restarting and cycling. The random programs leave the flags clear.
+1. Not confirmed: a calibration other than 0, and a number of the external controller other than 2.
+
+### The rules of notes
+
+1. The rules were read from the code, and the test then ran them over 400 random scenarios, half of them with every flag,
+   layers, splits and the MIDI modes `OMNI`, `MULTI` and `MONO`. All 28 million writes compared were those predicted, and
+   so was the voice of each of more than 10,000 notes.
+1. The runs found one thing missed in reading: when a note must steal and its layer need not, the layer starts first.
+1. The OS can read the pedal within 10 µs of its interrupt. The test takes the pedal from the branch the OS took, and
+   fails if that disagrees with a pedal which has stood still for 1 ms.
+1. A free voice in the mode `MONO` glides from wherever its last note left it, which may have been in another part.
+1. The delays are over 24 random programs, for eight single notes and one chord of eight in each. The interval between
+   two notes of a chord was 3.94 to 4.44 ms, and the spread of the eight 27.7 to 30.4 ms.
+1. None of the OS's 40 programs has a layer, a split or the MONO flag, and only MINI M has a glide.
+1. Not run: notes sent on to MIDI for want of a voice, the local keyboard, and programs of the cartridge.
+
+### Notes in SQ8L
+
+This is from reading the port's `Master.cpp`, and was not measured.
+
+1. With the VC flag clear SQ8L takes a free voice for a repeated key every time, while the OS lets a key have two lifted
+   voices and then takes the older again.
+1. SQ8L steals the released voice whose note started first, and the OS the one whose key went up first.
+1. A stolen voice in SQ8L goes on in a slot of its own while it fades out over 5 ms, unless the program asks for hard
+   stealing. The OS cuts it off.
+1. SQ8L has no layers or splits. Its converter does not read their four bytes, and writes them as 0.
+1. SQ8L starts the notes of a chord together.
 
 ### The length of a pass
 

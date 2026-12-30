@@ -2,6 +2,14 @@
 
 **This is the dated log of design decisions, newest first.**
 
+- **2026-12-30** — The control half gives notes to voices as the OS does, layers, splits and the
+  MIDI mode MONO included, while what the plugin offers of these is left to phase 3. The picture of
+  the firmware then holds for any program without an exception, and layers bear on which voice is
+  stolen, so that they are easier to include now than to add. SQ8L has neither layers nor splits,
+  and offering them would take work on the editor. If the plugin never does, some of this code will
+  serve only the tests, and can go. The other programs of such a scenario are written into the bank
+  in memory, so that it cannot be sent to a real SQ-80 as one dump.
+
 - **2026-12-30** — The control half has parts, as the ROM does. A part holds the bend, wheel, pedal,
   external controller, pressure and volume, and a voice is given one as its note starts. The host
   chooses how many there are: one by default, or one for each MIDI channel, so that each channel can
@@ -17,7 +25,8 @@
 - **2026-12-30** — The control half reproduces the timing of the ROM, by a clock which counts the
   cycles of the firmware's work. The length of a pass depends on the program and the number of
   voices, and the speed of the envelopes and LFOs follows it. The effect is small, but it is part of
-  the character of the instrument. The rules are tested in lockstep, on the schedule read from the
+  the character of the instrument. The effect of starting notes is not small: a chord of eight holds
+  up every other voice for about 30 ms, and its own notes start 4 ms apart. The rules are tested in lockstep, on the schedule read from the
   ROM's log, and the clock is tested apart from them. A clock 0.1% out slips by more than half a
   pass in 8 s, so that a stream which failed to match would otherwise not show whether a rule or the
   clock was wrong.
