@@ -38,4 +38,12 @@ building of the engine.
 
 ## Queued (current phase)
 
-(empty — run /plan-next to queue the next phase.)
+1. Find the rules which take the 16 modulation sources to the values written: pitch, oscillator volume, filter
+   frequency, resonance, level and pan. Confirm them on random programs, by extending `oracle/firmware/rules.py`
+   from the envelopes and LFOs to the bytes of a voice which plays one note. Then compare the same values with
+   SQ8L's, and explain what differs. The code starts from `$F3FD`, `$EB48` and `$EFCB`. (§ The control half)
+2. Find what a note does on a voice which is already in use, and confirm it in the same way: which voice is stolen,
+   which flags of the program let envelopes, oscillators and LFOs go on, and how mono and glide act. State too the
+   DOC registers written as a note starts, sync and AM included, and what makes up the delay from the MIDI note.
+   Compare with SQ8L. The code starts from `$E9E4` and `$E9E9`. This is the last item of the phase.
+   (§ The control half)
