@@ -27,6 +27,12 @@ CALIBRATE, CALIBRATED = 0xfd, 0xff
 # The OS's ENABLE setting on its MIDI page, whose last choice, KS+CT+PC+SS+SX, admits SysEx.
 MIDI_ENABLE, ENABLE_SYSEX = 0xe3, 4
 PROGRAM_SIZE = 102
+
+# In memory: the settings of the MASTER and MIDI pages which bear on a performance, the nine parts, and the part of each
+# MIDI channel in the modes which have several.
+TUNING, BEND_RANGE, BEND_HELD, MIDI_MODE, MULTI = 0xd8, 0xdc, 0xdd, 0xe2, 2
+PARTS, PART_SIZE, PART_COUNT = 0x2d4, 27, 9
+CHANNEL_PARTS = 0xbc6
 FACTORY_PROGRAMS = 0x3000  # in the low ROM
 LOADING_TIME = 0.5
 
@@ -84,14 +90,23 @@ def factory_programs():
     return [bank[start:start + PROGRAM_SIZE] for start in range(0, len(bank), PROGRAM_SIZE)]
 
 
+class Settings(NamedTuple):
+    """The settings of the instrument, as the OS boots with them."""
+    tuning: int = 0  # in 1/256 semitone
+    bend_range: int = 2  # semitones
+    bend_held: bool = False  # whether only the voices whose keys are down follow the bend
+    multi: bool = False  # whether the first nine MIDI channels have a part each, or all channels share the first
+
+
 class Scenario(NamedTuple):
-    """A performance: a program of 102 bytes, MIDI messages as pairs of time and bytes, and a duration.
+    """A performance: a program of 102 bytes, MIDI messages as pairs of time and bytes, a duration and the settings.
 
     Times are in seconds from the first start of a round which is at least LOADING_TIME after the program is sent.
     """
     program: bytes
     messages: list
     duration: float
+    settings: Settings = Settings()
 
 
 class Sq80:
@@ -121,6 +136,20 @@ class Sq80:
         self.ram[MIDI_ENABLE] = ENABLE_SYSEX
         nybbles = [nybble for byte in program for nybble in (byte & 15, byte >> 4)]
         self.send(MIDI, self.now, [0xf0, 0x0f, 0x02, 0, 1, *nybbles, 0xf7])
+
+    def apply(self, settings):
+        """Puts the settings in memory. With several parts, each gets the program of the first."""
+        self.set_word(TUNING, settings.tuning)
+        self.ram[BEND_RANGE], self.ram[BEND_HELD] = 4 * settings.bend_range, settings.bend_held
+        if settings.multi:
+            self.ram[MIDI_MODE] = MULTI
+            for i in range(PART_COUNT):
+                part = PARTS + i * PART_SIZE
+                self.ram[part:part + 3] = self.ram[PARTS:PARTS + 3]
+                self.set_word(CHANNEL_PARTS + 2 * i, part)
+
+    def set_word(self, address, value):
+        self.ram[address], self.ram[address + 1] = value >> 8 & 255, value & 255
 
     def watch(self, start, end):
         """Logs writes to memory from start up to end, from now on, as the port "memory"."""
@@ -169,6 +198,7 @@ def run_scenario(library, scenario, watched=(0, 0), loading_time=LOADING_TIME):
     machine.boot()
     machine.load_program(scenario.program)
     machine.run_until(machine.now + loading_time)
+    machine.apply(scenario.settings)
     machine.finish_round()
     machine.watch(*watched)
     start = library.sq80_clock(machine.machine)

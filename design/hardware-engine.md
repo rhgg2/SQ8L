@@ -26,7 +26,7 @@
 
 1. Around it are the memory, the serial chip with its timer, and the converter which reads the wheels, sliders and battery. The keyboard processor is reduced to the one reply for which the OS waits as it boots, and the floppy controller to a constant status.
 
-1. A **scenario** is a program, a script of timed MIDI events and a duration. The **reference stream** of a scenario is the write stream which the firmware oracle logs for it.
+1. A **scenario** is a program, a script of timed MIDI events, a duration and the settings of the instrument, which are defined under Parts. The **reference stream** of a scenario is the write stream which the firmware oracle logs for it.
 
 1. The program of a scenario is sent to the OS as a SysEx dump of a single program, with the OS set to admit SysEx. It arrives in the edit buffer, and the notes which follow play it.
 
@@ -64,7 +64,7 @@
 
 1. The rules of the control half are read from the code of the ROM, and stated here in our own terms. The control half is written from these statements.
 
-1. A rule is **confirmed** when it predicts, pass by pass, the values which the ROM holds in memory or writes as it runs. The rules of the envelopes and LFOs below are confirmed, and so are those of the next section.
+1. A rule is **confirmed** when it predicts, pass by pass, the values which the ROM holds in memory or writes as it runs. The rules of the envelopes and LFOs below are confirmed, and so are those of the next two sections.
 
 1. The value of an envelope has 8 fractional bits. It moves in **segments**, each a straight line to a target in a number of passes, which a table at `$FF1D` gives for each time setting from 0 to 63.
 
@@ -98,6 +98,27 @@
 
 1. A note ends when its fourth envelope arrives at 0, either by its release or in its third segment. Its resonance and the modulation of its pan are then 0.
 
+## Parts
+
+1. The state which shapes a performance is held at three levels: the instrument, the part and the voice.
+
+1. The **settings of the instrument** apply to every voice. They are the master tuning, the range of the bend, and whether the bend is `ALL` or `HELD`. The tuning is up to a semitone either way, in steps of 1/32 semitone.
+
+1. A **part** is a set of six controllers: the bend, the wheel, the pedal, the external controller, the pressure and the volume. The wheel is controller 1, the pedal 4 and the volume 7. The number of the external controller is a setting of the instrument, which is 2 when the OS boots.
+
+1. As a note starts, its voice is given a part and a program. The voice belongs to that part until its next note, and takes the values of the part's controllers each time it is computed. Voices of different parts can thus have different modulation of the same program.
+
+1. The SQ-80 has nine parts: one for its base MIDI channel, and one for each track of the sequencer. Its MIDI mode decides which parts are played by MIDI:
+   - in `OMNI` and `POLY`, the first part alone;
+   - in `MULTI`, the first part and those of the tracks, each on its own channel;
+   - in `MONO`, the parts of the tracks on eight consecutive channels, each playing one note at a time.
+
+1. The control half has as many parts as its host asks for: one by default, or one for each MIDI channel. The second gives each channel its own bend and its own modulation of the filter, as `MULTI` and `MONO` do.
+
+1. A voice has a pressure of its own. It is that of the part as the note starts. A message of channel pressure then sets it in all voices of the part, and one of key pressure in those of the part which play the key. It returns to 0 soon after the note ends.
+
+1. With the setting `HELD`, only a voice whose key is down follows the bend of its part. Once the key is up, the voice keeps the last bend it took, even while the sustain pedal holds its note. A change to the tuning or to the range still reaches it.
+
 ## Modulation
 
 1. A **modulation source** is a signed byte which the control half holds for each voice. A **modulation** is a source multiplied by an amount from the program. Each parameter of a voice is a setting of the program plus its modulations, limited to the range of the parameter.
@@ -111,15 +132,13 @@
    | 7, 8 | velocity, and its entry in the steep table | 0 to 127 |
    | 9 | key | 0 to 127 |
    | 10 | 4 × (key − 64), for keys limited to between 32 and 95 | −128 to 124 |
-   | 11 to 13 | controllers 1, 4 and 2: the wheel, pedal and external controller | 0 to 127 |
-   | 14 | pressure | 0 to 127 |
+   | 11 to 13 | the wheel, the pedal and the external controller, of the part | 0 to 127 |
+   | 14 | pressure, of the voice | 0 to 127 |
    | 15 | none | 0 |
 
 1. In each pass the LFOs of a voice are advanced first, then its envelopes, and then its parameters are computed. The depth of an LFO thus follows an envelope one pass late.
 
-1. The bend, the volume and controllers 1, 2 and 4 are held once for all voices, and each voice takes them as it is computed. The pressure is held for each voice.
-
-1. The unit of pitch is 1/256 semitone. The pitch of an oscillator is the sum of its key, its tuning, the bend and two modulations. Each modulation is *sA*/2 rounded down, with *s* the source and *A* the signed byte of the amount.
+1. The unit of pitch is 1/256 semitone. The pitch of an oscillator is the sum of its key, its tuning, the master tuning, the bend and two modulations. Each modulation is *sA*/2 rounded down, with *s* the source and *A* the signed byte of the amount.
 
 1. The bend is the upper 7 bits of its message less 64, multiplied by 4 for each semitone of its range. The greatest value, 63, counts as 64.
 
@@ -133,7 +152,7 @@
 
 1. The pan written is 16 times the setting, which is from 0 to 15, plus *sa*/64 for its modulation. The resonance written is 4 times its setting, and has no modulation.
 
-1. The level of a voice is 2*EV*/256, with *E* the value of the fourth envelope and *V* the volume controller, multiplied by (2*F* + 3)/256 for the final level *F*. A negative *E* counts as 0. The table at `$F91D` turns the level into the byte written.
+1. The level of a voice is 2*EV*/256, with *E* the value of the fourth envelope and *V* the volume of the part, multiplied by (2*F* + 3)/256 for the final level *F*. A negative *E* counts as 0. The table at `$F91D` turns the level into the byte written.
 
 1. The sum of a parameter's modulations is rounded down once, except in pitch. The sums have 16 bits, and wrap in the few cases which exceed them.
 
@@ -320,7 +339,9 @@
 1. Is there an audible lag between the filter and the amplifier, whose steps are 20 µs apart, and the pitch and volume, which come up to 3 ms before or after?
 1. How is the delay from a MIDI note to its oscillators' start made up? It was 2.2 to 4.5 ms over 150 single notes on the OS's first program.
 1. How does the firmware steal voices, and does it click? The envelopes of a stolen voice seem to go on from their values, unless a flag of the program sets them to 0.
-1. How are layers and splits handled, given that a plugin instance has one program?
+1. How are layers and splits handled, given that a plugin instance has one program? In the OS the two notes of a layer seem to share a part and have a program each.
+1. With a part for each channel, a channel can start a new note while an old one is in its release. Is the bend then `HELD` by default, so that the old note stays in tune?
+1. Does `MONO` on the SQ-80 matter to us beyond its parts, given that each of its channels plays one note at a time?
 1. What timing tolerance is inaudible, and how do we find out?
 1. How much of `ModFollower` already agrees with the ROM?
 

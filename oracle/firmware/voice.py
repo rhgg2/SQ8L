@@ -73,14 +73,14 @@ class Oscillator:
 
 
 @dataclass
-class Controllers:
-    """The settings of the instrument which all voices share."""
+class Part:
+    """The controllers shared by the voices of one part."""
     bend: int = 64  # the upper 7 bits
     wheel: int = 0
     pedal: int = 0
     external: int = 0
+    pressure: int = 0  # taken by a voice as its note starts
     volume: int = 127
-    bend_range: int = 2  # semitones
 
 
 class Stepped:
@@ -103,13 +103,13 @@ class Voice:
     def __init__(self, number, calibration=0):
         self.number, self.calibration = number, calibration
         self.lfos = [Lfo() for _ in range(3)]
-        self.pressure = 0
         self.sources = 16 * [0]
         self.volumes, self.pan = 3 * [0], 0
         self.level, self.filter = Stepped(0), Stepped(0)
 
-    def start(self, program, key, velocity):
-        self.key = key
+    def start(self, program, part, key, velocity):
+        self.part, self.key, self.key_down = part, key, True
+        self.pressure = part.pressure
         self.sources[VELOCITY], self.sources[STEEP] = velocity, byte(STEEP_VELOCITY + velocity)
         self.sources[KEY], self.sources[KEY_SCALED] = key, 4 * min(max(key - 64, -32), 31)
         self.envelope_settings = [EnvelopeSettings(program[6 + 10 * i:16 + 10 * i]) for i in range(4)]
@@ -131,18 +131,31 @@ class Voice:
         self.tracking = 2 * tracking & 255
         self.pan_centre, self.pan_slot = pan & 0xf0, (pan & 15, signed(2 * pan_amount))
 
+    def lift_key(self):
+        """The key goes up, though the pedal may keep the note from its release."""
+        self.key_down = False
+
     def release(self):
         self.envelopes = [deque(release(*pair)) for pair in zip(self.envelope_settings, self.envelope_values)]
+
+    def finish(self):
+        """The voice is freed, soon after its note ends. Messages to its part can still give it a pressure."""
+        self.pressure = 0
+
+    @property
+    def ended(self):
+        return not self.envelopes[3] and self.envelope_values[3] == 0
 
     def modulation(self, slot):
         source, amount = slot
         return self.sources[source] * amount
 
-    def compute(self, controllers):
+    def compute(self, settings):
         """The first half of the voice's work in a pass, and the first work of a note."""
-        self.sources[WHEEL:OFF] = controllers.wheel, controllers.pedal, controllers.external, self.pressure
-        bend = controllers.bend - 64
-        bend = (64 if bend == 63 else bend) * 4 * controllers.bend_range
+        self.sources[WHEEL:OFF] = self.part.wheel, self.part.pedal, self.part.external, self.pressure
+        if self.key_down or not settings.bend_held:
+            self.bend = self.part.bend - 64
+        bend = (64 if self.bend == 63 else self.bend) * 4 * settings.bend_range + settings.tuning
         for i, lfo in enumerate(self.lfos):
             self.sources[LFO + i] = lfo.step(self.sources[self.lfo_sources[i]])
         self.step_envelopes()
@@ -155,7 +168,7 @@ class Voice:
             writes += [(FREQUENCY_LOW + slot, rate & 255), (FREQUENCY_HIGH + slot, rate >> 8),
                        (VOLUME + slot, self.volumes[i] + volume >> 1)]
             self.volumes[i] = volume
-        self.aim(controllers)
+        self.aim()
         self.pan_goal = clamp((signed_word(2 * self.modulation(self.pan_slot)) >> 8) + self.pan_centre, 255)
         return writes
 
@@ -169,12 +182,12 @@ class Voice:
                 continue
             self.envelope_values[i] = value = envelope.popleft()
             self.sources[ENVELOPE + i] = value >> 8
-            if i == 3 and value == 0 and not envelope:  # the note has ended
+            if i == 3 and self.ended:
                 self.resonance, self.pan_slot = 0, (OFF, 0)
 
-    def aim(self, controllers):
+    def aim(self):
         """Finds the level and cutoff to which the next four steps go."""
-        loudness = 2 * max(self.sources[ENVELOPE + 3], 0) * controllers.volume >> 8
+        loudness = 2 * max(self.sources[ENVELOPE + 3], 0) * self.part.volume >> 8
         self.level_goal = byte(LEVEL_TABLE + (loudness * self.final >> 8))
         modulation = signed_word(sum(map(self.modulation, self.filter_slots))) + self.tracking * self.sources[KEY]
         cutoff = (modulation >> 8) + self.cutoff

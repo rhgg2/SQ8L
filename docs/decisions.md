@@ -2,6 +2,13 @@
 
 **This is the dated log of design decisions, newest first.**
 
+- **2026-12-30** — The control half has parts, as the ROM does. A part holds the bend, wheel, pedal,
+  external controller, pressure and volume, and a voice is given one as its note starts. The host
+  chooses how many there are: one by default, or one for each MIDI channel, so that each channel can
+  bend its notes and modulate its filter independently. With a single set of controllers this would
+  later have meant changing what a voice reads. With every controller copied to the voices, the
+  structure would no longer be the ROM's. Parts can be confirmed against the OS in its MULTI mode.
+
 - **2026-12-30** — Eight of the SQ-80's factory programs have negative amounts for the filter or pan
   which the original SQ8L made positive. Corrected copies follow the original 40 in bank D, and the
   40 are unchanged, so that existing sounds stay as they were. The plugin's shared library adds

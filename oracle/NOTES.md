@@ -67,10 +67,21 @@ programs are at `$3000` in the low ROM: 40 of 102 bytes, in the format of SysEx 
 In RAM, the edit buffer is at `$0D30` and the internal bank at `$1010`, both in the format of the factory
 programs. `$E3` is the ENABLE setting of the MIDI page, from 0 for `KEYS` to 4 for `KS+CT+PC+SS+SX`.
 
-What the OS holds of the controllers is at `$02D4`: the bend at 6, the wheel at 8, the pedal at 9, controller 2 at 10,
-the pressure at 11 and the volume at 12. `$DC` is 4 times the bend's range, and `$DD` chooses whether released notes
-follow the bend. In a voice's record the pressure is at 99, the calibration at 93, the resonance at 90, and the flag
+The nine parts are at `$02D4`, 27 bytes apart. In each, bytes 0 and 1 point to the program, 4 is the MIDI channel, 6 the
+bend, 7 the sustain pedal, 8 the wheel, 9 the pedal, 10 the external controller, 11 the pressure and 12 the volume.
+`$0BC6` has a pointer to the part of each MIDI channel, for the modes `MULTI` and `MONO`. `$89E7` fills it.
+
+The settings of the instrument are `$D8` for the tuning, a word in 1/256 semitone, `$DC` for 4 times the bend's range,
+and `$DD` for the bend, 0 for `ALL` and 1 for `HELD`. `$DE` is the base channel, `$E0` the number of the external
+controller, `$E1` whether pressure is received, and `$E2` the MIDI mode, from 0 for `OMNI` to 3 for `MONO`.
+
+In a voice's record bytes 4 and 5 point to its part, and 6 and 7 to its note in the part. Byte 9 has bit 1 set while the
+key is down, bit 2 while the sustain pedal holds the note, and bit 0 in the release. The bend it took is at 92, less 64,
+and its key at 97. In a voice's record the pressure is at 99, the calibration at 93, the resonance at 90, and the flag
 which keeps the envelopes cycling is bit 7 of 91.
+
+In the low ROM, bank 2 gives notes and pressure to voices: `$7DE4` points a voice to its part, `$7C65` stores a message
+of pressure, `$7B2B` frees a voice and clears its pressure, and `$7B62` lifts the sustain pedal.
 
 In the low ROM, bank 1 has the zones of each wave at `$7000`, 16 to a wave and 8 keys to a zone, and the settings of a
 zone at `$74B0`. Bank 7 is the table of frequencies.
@@ -161,16 +172,22 @@ right order, nearly all of them end in a zero byte at the end of their table.
 
 ### The rules of modulation
 
-1. The test runs the rules in lockstep with the OS. The log gives the schedule, and the program, notes and controllers
-   give the values. Over 300 random programs, 23 million writes were the ones predicted, in the same order.
+1. The test runs the rules in lockstep with the OS. The log gives the schedule, and the program, settings, notes and
+   controllers give the values. Over 300 random programs, 19.8 million writes were the ones predicted, in the same order.
 1. A controller can change while a voice is computed, after some of its parameters have been found. The writes of that
-   voice are left out for two passes. This was 2% of them.
+   voice are left out for four passes, as the change can go from LFO to LFO through their depths. This was 7% of them.
+   With two passes, 3 cutoffs in 200 programs were off by one for this reason.
+1. Half of the programs were played in `MULTI`, on nine channels with a part each, and half in `OMNI`. The tuning, the
+   range of the bend and `HELD` were random, and half of the notes were held by the sustain pedal after their keys.
+1. The settings are put in memory before a scenario, and so are the channels' parts. The panel was not used, and the
+   mode `MONO` was read in the code but not run.
+1. That a voice's pressure is cleared as it is freed was missed in reading, and found by the test.
 1. The log gives an interrupt's writes to the stack the address of the instruction before it. A mark taken from the log
    thus needs the address written as well as the instruction.
 1. A sum of pitches below −32768 wraps to a high pitch. A pitch in the lowest 1/16 semitone reads the registers of the
    floppy controller, which come before the table of frequencies. They are 0 in the oracle.
-1. Not confirmed: a range of the bend other than 2 semitones, the setting at `$DD`, a calibration other than 0, and the
-   flags of the program for glide, mono, restarting and cycling. The random programs leave the flags clear.
+1. Not confirmed: a calibration other than 0, a number of the external controller other than 2, and the flags of the
+   program for glide, mono, restarting and cycling. The random programs leave the flags clear.
 
 ### The length of a pass
 

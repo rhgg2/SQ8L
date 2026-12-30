@@ -13,11 +13,11 @@ ORACLE = Path(__file__).resolve().parent.parent / "oracle"
 sys.path[:0] = [str(ORACLE / "sound"), str(ORACLE / "firmware")]
 from compare import (BLOCK, HELD_NOTE, NAMES, NOTE, RATE, RELEASE, converted_program, factory_program, falls, load_port,
                      play_port, play_reference)
-from firmware import factory_programs, load_library
+from firmware import Settings, factory_programs, load_library
 from levels import os_cutoffs, os_levels, os_volumes, port_cutoffs, port_levels
 from rules import LINEAR_VELOCITY, Lfo, byte
 from sound import load_renderer, read_wave_rom
-from voice import EXTERNAL, KEY, KEY_SCALED, OFF, PEDAL, PRESSURE, STEEP, VOLUME_TABLE, WHEEL, Controllers, Voice
+from voice import EXTERNAL, KEY, KEY_SCALED, OFF, PEDAL, PRESSURE, STEEP, VOLUME_TABLE, WHEEL, Part, Voice
 
 FINAL_LEVEL = 0x58
 ENVELOPE_2_VELOCITY = 0x17
@@ -146,12 +146,11 @@ def port_voice(program, key, messages):
     return played.frequencies[block].tolist(), volumes, played.cutoffs[block], played.pans[block]
 
 
-def os_voice(program, key, controllers, pressure=0):
+def os_voice(program, key, part):
     """The same by the OS's rules, with its pan on SQ8L's scale."""
     voice = Voice(0)
-    voice.pressure = pressure
-    voice.start(program, key, 100)
-    writes = [value for _, value in voice.compute(controllers)]
+    voice.start(program, part, key, 100)
+    writes = [value for _, value in voice.compute(Settings())]
     return ([low | high << 8 for low, high in zip(writes[::3], writes[1::3])], voice.volumes, voice.cutoff_goal,
             (voice.pan_goal >> 1) - 64)
 
@@ -160,7 +159,7 @@ same, apart, moved = 0, {"cutoff": set(), "pan": set()}, set()
 for _ in range(100):
     program = static_program((STEEP, KEY, KEY_SCALED, WHEEL, EXTERNAL))
     key, wheel, external = choose.randint(36, 96), choose.randint(0, 127), choose.randint(0, 127)
-    ours = os_voice(program, key, Controllers(wheel=wheel, external=external))
+    ours = os_voice(program, key, Part(wheel=wheel, external=external))
     theirs = port_voice(program, key, [(*WHEEL_MESSAGE, wheel), (*EXTERNAL_MESSAGE, external)])
     same += ours[:2] == theirs[:2]
     apart["cutoff"].add(int(theirs[2] - ours[2]))
@@ -175,8 +174,8 @@ for source, name, heard, unheard in (
         (PRESSURE, "the pressure of the channel is lost", (0xa0, 60, 100), (0xd0, 100, 0))):
     program = bytearray(static_program((OFF,)))
     program[89], program[91:95] = 20, (OFF << 4 | source, 40, 0, 0)
-    expected = os_voice(program, 60, Controllers(pedal=100), pressure=100)[2]
-    rest = os_voice(program, 60, Controllers())[2]
+    expected = os_voice(program, 60, Part(pedal=100, pressure=100))[2]
+    rest = os_voice(program, 60, Part())[2]
     found = [int(port_voice(bytes(program), 60, [message])[2]) for message in (heard, unheard)]
     check(f"{name} in SQ8L", found == [expected, rest] and expected > rest + 20, found)
 

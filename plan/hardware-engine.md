@@ -31,20 +31,13 @@ building of the engine.
 
 ## Landed  (newest first; prune below ~4)
 
+- 2026-12-30 oracle: hold controllers by part, and confirm tuning and bend settings (§ Parts)
 - 2026-12-30 oracle: confirm the OS's modulation rules on random programs (§ Modulation)
 - 2026-12-30 oracle: confirm the OS's envelope and LFO rules on random programs (§ The control half)
 - 2026-12-30 oracle: load our own programs by SysEx, and hash reference streams (§ The firmware oracle)
-- 2026-12-30 oracle: measure releases against the held note, and compare cutoffs (§ Evidence)
 
 ## Queued (current phase)
 
-1. Add the performance controls to the model of the OS, at their three levels. The instrument has the master tuning
-   (`$D8`), which the design doc leaves out, the range of the bend (`$DC`), and whether released notes follow the bend
-   (`$DD`). Add them to `oracle/firmware/voice.py`, and confirm them by setting random values in the OS's memory before
-   a scenario. The part has the bend, the wheel, the pedal, controller 2, the volume and the pressure, in a record to
-   which each voice points (`$02D4` in our tests). Find how many records there are, and what chooses a voice's. The
-   voice has its own pressure, and the bend it keeps. State the levels in the design doc, which now says that the
-   controllers are held once for all voices. (§ Modulation)
 2. Find what a note does on a voice which is already in use, and confirm it in the same way: which voice is stolen,
    which flags of the program let envelopes, oscillators and LFOs go on, and how mono and glide act. State too the
    DOC registers written as a note starts, sync and AM included, and what makes up the delay from the MIDI note.
