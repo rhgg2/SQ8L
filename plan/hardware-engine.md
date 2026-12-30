@@ -38,4 +38,10 @@ building of the engine.
 
 ## Queued (current phase)
 
-(empty — run /plan-next to queue the next phase.)
+1. Let the control half take any controller. By the code at `$8E05` the OS ignores a number which has no part in the model,
+   except that 6 and 96 to 101 edit the program on the panel, when they come on the base channel, with the MIDI ENABLE
+   setting at its last choice and one page of the panel open (`$A8` = 1). Confirm that the rest are ignored, with random
+   numbers in the scenarios of `tests/scenarios.py`, and have `control.py` follow their timing where it now stops with an
+   error. Make the number of the external controller a setting (`$E0`), which is 2 throughout at present, and try others,
+   among them numbers which the OS already uses. State in the design doc what is ignored, and that editing by MIDI is left
+   out. This is the last item of the phase. (§ Parts, § Open: The control half)
