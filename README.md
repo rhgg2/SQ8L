@@ -106,6 +106,10 @@ code and verified against the original plugin running inside an x86 emulator.
   at least ask first. The SQ-80 had no bank select at all: its 120 sounds were one flat range
   of program numbers (1-40 internal, 41-80 and 81-120 the two cartridge banks), which does not
   reach 512.
+- **Corrected SQ-80 sounds:** the original lost the minus sign of the filter and pan modulation
+  amounts when it converted the SQ-80's factory sounds, so that in CLIOPE, for example, the wheel
+  opens the filter where the SQ-80 closes it. Bank D now has corrected copies of the 8 sounds
+  affected after the original 40, with *FIX* in their names. The original 40 are unchanged.
 - **Output gain:** most soundbanks were written far louder than a modern project wants, so
   OPTIONS → *Output gain* cuts the instance's output by 6, 12, 18 or 24 dB (no cut by
   default). Each step is a halving, which only shifts the exponent of every sample: the sound

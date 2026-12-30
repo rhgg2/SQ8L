@@ -123,6 +123,7 @@ SQ8L_API void* sq8l_lib_new(const uint8_t* backup, int size) {
     if (backup && size > 0) return new SoundLibrary(std::vector<uint8_t>(backup, backup + size));
     return new SoundLibrary();
 }
+SQ8L_API void sq8l_lib_add_corrected_programs(void* l) { static_cast<SoundLibrary*>(l)->addCorrectedPrograms(); }
 SQ8L_API void sq8l_lib_free(void* l) { delete static_cast<SoundLibrary*>(l); }
 SQ8L_API uint8_t* sq8l_lib_programs(void* l) { return static_cast<SoundLibrary*>(l)->raw(); }
 SQ8L_API const uint8_t* sq8l_lib_header(void* l) { return static_cast<SoundLibrary*>(l)->header(); }

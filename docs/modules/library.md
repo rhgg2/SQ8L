@@ -36,6 +36,13 @@ the DLL is loaded and destroyed when it is unloaded:
    unknown type, bad magic) banks C and D are **copied into A and B**; clean := 1.
 3. At unload `CsoundLib_v006` writes the library file image to `SQ8L_backup.dat`; clean := 1.
 
+**Corrected programs (port addition).** The conversion of bank D drops the sign of the filter and
+pan mod amounts (`program.md`), so that 8 of the 40 SQ-80 sounds have a large positive amount where
+the SQ-80 has a negative one. The plugin's shared library calls `addCorrectedPrograms()`, which puts
+a copy of each with its signs restored into the slots from 424 on, with ` FIX` after its name: HAUNT,
+TOMTWO, FLOON, HUSH, CLIOPE, EL-GTR, ANAREV and ELDRM3. The 40 themselves are unchanged. A library
+made without the call is the original's. Test: `tests/test_corrected_programs.py`.
+
 C++: `SoundLibrary()` = 1 + 2 without file; `SoundLibrary(backupBytes)`;
 `restoreBackup(data, size)`; `saveBackup()` returns the bytes to write. The plugin must keep
 one library per process and do the file I/O itself.

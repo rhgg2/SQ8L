@@ -2,6 +2,11 @@
 
 **This is the dated log of design decisions, newest first.**
 
+- **2026-12-30** — Eight of the SQ-80's factory programs have negative amounts for the filter or pan
+  which the original SQ8L made positive. Corrected copies follow the original 40 in bank D, and the
+  40 are unchanged, so that existing sounds stay as they were. The plugin's shared library adds
+  them, and a library made without that call is still the original's to the byte.
+
 - **2026-12-30** — The control half reproduces the timing of the ROM, by a clock which counts the
   cycles of the firmware's work. The length of a pass depends on the program and the number of
   voices, and the speed of the envelopes and LFOs follows it. The effect is small, but it is part of

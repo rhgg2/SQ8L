@@ -42,6 +42,9 @@ public:
 
     // Factory banks C and D (FUN_004552a4). Notifies listeners.
     void loadFactory();
+    // (port) Puts a corrected copy of each SQ-80 factory program whose filter or pan amounts lost
+    // their sign in the original's bank D into the free slots after them. See library.md.
+    void addCorrectedPrograms();
     // CsoundLib_v005: factory + backup library file; without a usable file, banks A/B become
     // copies of C/D. Leaves the library "clean".
     void restoreBackup(const uint8_t* data, size_t size);

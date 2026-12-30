@@ -62,6 +62,7 @@ public:
         if (s.refs++ == 0) {
             const std::string dir = userDataDir();
             s.library = std::make_unique<SoundLibrary>(readFile(dir + "SQ8L_backup.dat"));
+            s.library->addCorrectedPrograms();
             const std::vector<uint8_t> ini = readFile(dir + "SQ8L.ini");
             s.settings = Settings();
             if (!ini.empty()) s.settings.loadIni(std::string(ini.begin(), ini.end()));

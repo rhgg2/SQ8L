@@ -82,6 +82,26 @@ void SoundLibrary::loadFactory() {
     notify(-1);
 }
 
+void SoundLibrary::addCorrectedPrograms() {
+    constexpr int kBankD = 3 * kBankSize;
+    constexpr size_t kAmount = 2;  // in a modulation slot, after the source
+    constexpr size_t kAmounts[] = {ofs::filter(0) + ofs::Filter::Mod1 + kAmount,
+                                   ofs::filter(0) + ofs::Filter::Mod2 + kAmount, ofs::PanMod + kAmount};
+    int next = kBankD + kFactoryD;
+    for (int i = 0; i < kFactoryD; i++) {
+        Program corrected = programs_[kBankD + i];
+        bool changed = false;
+        for (const size_t at : kAmounts) {
+            if (!(corrected.bytes[at] & 0x40)) continue;
+            corrected.bytes[at] |= 0x80;  // the SQ-80 stores these amounts as signed 7-bit numbers
+            changed = true;
+        }
+        if (!changed) continue;
+        corrected.setName(corrected.name() + " FIX");
+        programs_[next++] = corrected;
+    }
+}
+
 bool SoundLibrary::copyBanks(int srcBank, int dstBank, int count) {
     bool ok = true;
     for (int b = 0; b < count; b++) {
