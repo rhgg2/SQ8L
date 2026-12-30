@@ -77,7 +77,10 @@ class Seat:
 
 
 class Allocator:
-    """Gives notes to voices. The events of a performance return what they do to voices, in order."""
+    """Gives notes to voices. The events of a performance yield what they do to voices, in order.
+
+    A key yields once for each program it plays, and None where that does nothing to a voice, or must yet steal one.
+    """
 
     def __init__(self, program, bank, every_part_mono=False):
         """The bank has the other programs which layers and splits may play, by their numbers."""
@@ -87,41 +90,41 @@ class Allocator:
         self.zones = {}
 
     def press(self, part, key, velocity):
-        zone, programs = self._played(part, key)
+        zone, programs = self.played(part, key)
         zone.press(key)
-        starts, waiting = [], []
+        waiting = []
         for is_layer, program in programs:
             start = self._seek(program, is_layer, part, zone, key, velocity)
-            if start:
-                starts.append(start)
-            else:
+            if start is None:
                 waiting.append((is_layer, program))
+            yield start
         zone.last_key = key
         # Voices are stolen only once both programs have looked for one, and the last key is by then the note's own.
-        return starts + [self._steal(program, is_layer, part, zone, key, velocity) for is_layer, program in waiting]
+        for is_layer, program in waiting:
+            yield self._steal(program, is_layer, part, zone, key, velocity)
 
-    def lift(self, part, key, pedal):
-        zone, programs = self._played(part, key)
+    def lift(self, part, key, read_pedal):
+        """The pedal is read as each voice is reached."""
+        zone, programs = self.played(part, key)
         was_newest = zone.lift(key)
-        changes = []
         for is_layer, program in programs:
-            voice = self._find(self.held, part, key, is_layer)
-            if voice is None:
-                continue
-            seat = self.seats[voice]
-            mono = Modes(program).mono
-            if mono and seat.is_mono and not self.every_part_mono:
-                if not was_newest:
-                    continue
-                if zone.keys:
-                    seat.key = zone.keys[-1]
-                    changes.append(Move(voice, seat.key, seat.velocity, pressed=False))
-                    continue
-            self.held.remove(voice)
-            self.lifted.append(voice)
-            seat.sustained = pedal
-            changes.append(Lift(voice, not pedal, clears_pressure=bool(mono or self.every_part_mono)))
-        return changes
+            yield self._lift_voice(part, zone, key, is_layer, Modes(program).mono, was_newest, read_pedal)
+
+    def _lift_voice(self, part, zone, key, is_layer, mono, was_newest, read_pedal):
+        voice = self._find(self.held, part, key, is_layer)
+        if voice is None:
+            return None
+        seat = self.seats[voice]
+        if mono and seat.is_mono and not self.every_part_mono:
+            if not was_newest:
+                return None
+            if zone.keys:
+                seat.key = zone.keys[-1]
+                return Move(voice, seat.key, seat.velocity, pressed=False)
+        self.held.remove(voice)
+        self.lifted.append(voice)
+        seat.sustained = read_pedal()
+        return Lift(voice, not seat.sustained, clears_pressure=bool(mono or self.every_part_mono))
 
     def lift_pedal(self, part):
         """Returns the voices whose notes are released."""
@@ -139,7 +142,7 @@ class Allocator:
         seat.zone = None
         self.free.append(voice)
 
-    def _played(self, part, key):
+    def played(self, part, key):
         """The zone of a key, and the one or two programs it plays, as pairs of whether it is the layer and program."""
         modes = Modes(self.program)
         above = modes.split is not None and key >= modes.split_key

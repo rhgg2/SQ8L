@@ -4,13 +4,11 @@ order, on programs made at random.
 
 The prediction runs in lockstep with the OS. Its log tells when each voice was computed and when each event was heard,
 while the choice of voices and the values come from the programs, the settings, the notes and the controllers alone.
-Half of the scenarios are calm: eight notes, each with a voice to itself, and many controllers. The others are busy: many
-notes on few keys, with every flag of a program, layers, splits and the three ways to share parts among channels.
+The scenarios are those of scenarios.py.
 
 Needs a C++ compiler, and the OS 1.8 ROM archives in original/sq80/rom/.
 Usage: uv run --no-project --with numpy python tests/test_voice.py
 """
-import random
 import sys
 from collections import Counter, deque
 from pathlib import Path
@@ -19,9 +17,9 @@ from typing import NamedTuple
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle" / "firmware"))
-from firmware import (MASTER_CLOCK, MONO, MULTI, OMNI, PART_COUNT, PART_SIZE, PARTS, PORTS, Scenario, Settings, load_library,
-                      run_scenario)
+from firmware import MASTER_CLOCK, MONO, MULTI, PART_COUNT, PART_SIZE, PARTS, PORTS, Scenario, load_library, run_scenario
 from notes import Allocator, Lift, Move
+from scenarios import CHANNEL_PRESSURE, KEY_PRESSURE, NOTE_OFF, NOTE_ON, random_program, random_scenario
 from voice import CONTROL, SIZE, SLOTS, TABLE, Part, Voice, new_doc
 
 DOC, DAC, MEMORY = (PORTS.index(port) for port in ("doc", "dac", "memory"))
@@ -30,10 +28,6 @@ EVENT_KEY, EVENT_LAYER, TURN = 0x55, 0x60, 0x61  # two bytes of the event being 
 PLACES = {6: "bend", 8: "wheel", 9: "pedal", 10: "external", 11: "pressure", 12: "volume"}  # in the record of a part
 CONTROLLERS = {PARTS + i * PART_SIZE + place: (i, name) for i in range(PART_COUNT) for place, name in PLACES.items()}
 SUSTAINS = {PARTS + i * PART_SIZE + 7: i for i in range(PART_COUNT)}
-NOTE_OFF, NOTE_ON, KEY_PRESSURE, CONTROLLER, CHANNEL_PRESSURE = 0x80, 0x90, 0xa0, 0xb0, 0xd0
-MESSAGES = {"bend": (0xe0, 0), "wheel": (CONTROLLER, 1), "external": (CONTROLLER, 2), "pedal": (CONTROLLER, 4),
-            "volume": (CONTROLLER, 7), "pressure": (CHANNEL_PRESSURE,)}
-SUSTAIN = 64
 # Places in a voice's record, which starts 112 bytes before the address in NOTES.md.
 LFO_PHASE, VOICE_PRESSURE, VOICE_STEEP, CUTOFF_STEP, KEY_STATE = 0, 112 + 99, 112 + 102, 112 - 1, 112 + 9
 BENT_PITCH = 0x8d  # the bend and tuning of the voice being computed, with its key
@@ -56,101 +50,12 @@ BEND_READ = 3000  # master clocks, more than the time from reading the bend to B
 
 failures = 0
 library = load_library()
-choose = random.Random(80)
 
 
 def check(claim, holds, detail):
     global failures
     failures += not holds
     print(f"{'ok  ' if holds else 'FAIL'} {claim}: {detail}")
-
-
-def random_bytes(count):
-    return bytes(choose.randint(0, 255) for _ in range(count))
-
-
-def random_envelope(lowest_level):
-    levels = [2 * choose.randint(lowest_level, 63) % 256 for _ in range(3)]
-    times = [choose.randint(0, 28) for _ in range(3)]
-    return bytes([*levels, *times, choose.randint(0, 20) | 0x80 * choose.randint(0, 1), choose.randint(0, 255),
-                  choose.randint(0, 63), choose.randint(0, 63)])
-
-
-def random_oscillator():
-    return bytes([choose.randint(0, 96), 8 * choose.randint(0, 31), *random_bytes(3), choose.randint(0, 74),
-                  0x80 * (choose.random() < 0.9) | choose.randint(0, 127), *random_bytes(3)])
-
-
-def random_flags(final_stage, numbers):
-    """Sets the flags of a program at random, with its glide, and layers and splits which play the programs numbered."""
-    for place in (0, 1, 4, 6, 7, 13):  # AM, sync, the three which restart, and cycling
-        final_stage[place] = final_stage[place] & 127 | 0x80 * (choose.random() < 0.4)
-    final_stage[5] |= 0x80 * (choose.random() < 0.25)  # mono
-    final_stage[7] |= choose.randint(0, 40) * (choose.random() < 0.6)
-    final_stage[8] = choose.randint(0, 1) << 7 | choose.randint(50, 70)
-    for place in (9, 10, 11):
-        final_stage[place] = 0x80 * (choose.random() < 0.3) | choose.choice(numbers)
-
-
-def random_program(numbers=()):
-    """Has its flags clear, apart from AM and sync, unless it is given the numbers of the programs it may play."""
-    envelopes = [random_envelope(-63) for _ in range(3)] + [random_envelope(0)]
-    final_stage = bytearray([choose.randint(0, 255), choose.randint(0, 255), choose.randint(0, 31), *random_bytes(1),
-                         *(choose.randint(0, 127) for _ in range(3)), 0, 0, 0, 0, 0, *random_bytes(1),
-                         choose.randint(0, 127)])
-    if numbers:
-        random_flags(final_stage, numbers)
-    return b"".join([b"RANDOM", *envelopes, random_bytes(12), *(random_oscillator() for _ in range(3)), final_stage])
-
-
-def controller_message(name, channel):
-    status, *number = MESSAGES[name]
-    return [status | channel, *number, choose.randint(0, 127)]
-
-
-def calm_scenario(multi):
-    messages = [(0.01, controller_message(name, channel)) for channel in range(PART_COUNT) for name in MESSAGES]
-    notes, places = [], set()
-    for i in range(8):
-        channel, key = choose.randrange(PART_COUNT), choose.randint(24, 108)
-        if notes and choose.random() < 0.3:
-            key = notes[-1][2]  # which another channel may play too
-        # Two notes of one key and part would share their release.
-        if (channel * multi, key) not in places:
-            places.add((channel * multi, key))
-            notes.append((0.2 + 0.31 * i, channel, key, choose.randint(1, 127)))
-    for start, channel, key, velocity in notes:
-        lifted = start + choose.uniform(0.2, 3)
-        messages += [(start, [NOTE_ON | channel, key, velocity]), (lifted, [NOTE_OFF | channel, key, 0])]
-        if choose.random() < 0.5:
-            messages += [(lifted - 0.1, [CONTROLLER | channel, SUSTAIN, 127]),
-                         (lifted + choose.uniform(0.2, 2), [CONTROLLER | channel, SUSTAIN, 0])]
-        messages.append((start + choose.uniform(0.1, 3), [KEY_PRESSURE | channel, key, choose.randint(0, 127)]))
-    for _ in range(80):
-        channel = choose.choice(notes)[1]
-        messages.append((choose.uniform(0.3, 6), controller_message(choose.choice([*MESSAGES]), channel)))
-    settings = Settings(8 * choose.randint(-32, 31), choose.randint(0, 12), choose.random() < 0.5, MULTI if multi else OMNI)
-    # A message follows the one before it on the wire.
-    return Scenario(random_program(), sorted(messages, key=lambda pair: pair[0]), 7, settings)
-
-
-def busy_scenario(midi_mode):
-    numbers = choose.sample(range(40), 3)
-    program, *others = (random_program(numbers) for _ in range(4))
-    channels, keys = choose.sample(range(8), choose.randint(1, 3)), choose.sample(range(40, 84), choose.randint(3, 12))
-    messages = [(0.01, controller_message(name, channel)) for channel in channels for name in MESSAGES]
-    for _ in range(45):
-        start, channel, key = choose.uniform(0.1, 6), choose.choice(channels), choose.choice(keys)
-        lifted = start + choose.choice((0.05, 0.3, 2)) * choose.random()
-        messages += [(start, [NOTE_ON | channel, key, choose.randint(1, 127)]), (lifted, [NOTE_OFF | channel, key, 0])]
-    for _ in range(4):
-        start, channel = choose.uniform(0.1, 6), choose.choice(channels)
-        messages += [(start, [CONTROLLER | channel, SUSTAIN, 127]),
-                     (start + choose.uniform(0.1, 1), [CONTROLLER | channel, SUSTAIN, 0])]
-    messages += [(choose.uniform(0.3, 6), controller_message(choose.choice([*MESSAGES]), choose.choice(channels)))
-                 for _ in range(10)]
-    settings = Settings(8 * choose.randint(-32, 31), choose.randint(0, 12), choose.random() < 0.5, midi_mode)
-    return Scenario(program, sorted(messages, key=lambda pair: pair[0]), 7, settings, dict(zip(numbers, others)))
 
 
 def expected_pressures(messages, multi):
@@ -212,7 +117,7 @@ def lockstep(log, scenario):
 
     def hear(changes):
         """Takes what an event does to voices. Keys go up at once, and notes begin as the log shows it."""
-        for change in changes:
+        for change in filter(None, changes):
             if not isinstance(change, Lift):
                 begun.append(change)
                 continue
@@ -230,7 +135,7 @@ def lockstep(log, scenario):
             part, key, _ = going_up.popleft()
             if pedal not in (None, sustains[part]) and time > sustain_moved[part] + MILLISECOND:
                 raise LookupError(f"the pedal of part {part} was not {pedal}")
-            hear(allocator.lift(part, key, sustains[part] if pedal is None else pedal))
+            hear(allocator.lift(part, key, lambda: sustains[part] if pedal is None else pedal))
 
     def begin(number):
         if not begun or begun[0].voice != number:
@@ -333,8 +238,7 @@ def kind(address):
 wrong, compared, uncertain_writes, values = [], Counter(), 0, {}
 wrong_pressures, pressure_count, wrong_freed, freed_count, kept_bends, seen = [], 0, [], 0, Counter(), Counter()
 for index in range(int(sys.argv[1]) if len(sys.argv) > 1 else 60):
-    calm = index % 2 == 0
-    scenario = calm_scenario(index % 4 == 2) if calm else busy_scenario((OMNI, MULTI, MONO)[index // 2 % 3])
+    calm, scenario = index % 2 == 0, random_scenario(index)
     settings = scenario.settings
     machine, _ = run_scenario(library, scenario, (EVENT_KEY, VOICES + 8 * VOICE_SIZE))
     try:

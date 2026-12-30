@@ -32,7 +32,7 @@
 
 1. A scenario starts with the first round of service passes to begin at least 0.5 s after its program is sent. A round is defined in the next section. The times of the scenario's MIDI events, and of the writes in its reference stream, are counted from there.
 
-1. The machine is freshly booted for each scenario, and its LFOs stand still until a voice has played. The place in the round is thus the only state which changes while the OS waits, so that the start of a scenario is always the same.
+1. The machine is freshly booted for each scenario, its LFOs stand still until a voice has played, and the settings are applied at the start. The start of a scenario is thus always the same, to the cycle.
 
 1. The ROM is supplied by the developer, as `SQ8L.dll` is for the existing tests. The repository holds hashes of reference streams.
 
@@ -54,11 +54,25 @@
    - *resonance*: once, with the second write of the volumes;
    - *filter frequency* and *level*: four times, in equal steps from the old value to the new, for all eight voices together.
 
-1. A write stream **conforms** to a reference stream when each service pass writes the same bytes to the same addresses in the same order, and the time of each write is within a stated tolerance.
+1. A write stream **conforms** to a reference stream when the two are equal: the same bytes to the same addresses in the same order, each at the same cycle. The writes to the DAC with none of its outputs selected are left out.
+
+1. An oddity of the ROM is kept if it shapes the sound of a program, as programs were made by ear on machines which had it. The overflow of a large envelope step and the wrapping of a pitch sum are kept for this reason.
+
+1. A clear bug of the ROM is not reproduced, and a scenario which meets one is an exception to conforming. There is one so far: when a key is lifted which is not the one key held in its zone, the ROM can forget the held key.
+
+1. Two further accidents of the ROM are reproduced in the oracle's version of the control half, so that its tests can demand equality, and are left out of the plugin's. They are the second reading of a source, defined below, and a comparison with a register that was never loaded, which changes only the time taken by a message of channel pressure.
 
 1. The control half has a **clock**, which counts the cycles that the firmware's work takes. The length of a pass thus depends on the program and the number of voices, as it does in the ROM, and with it the speed of the envelopes and LFOs. An extension takes no cycles.
 
-1. The **schedule** of a scenario is the order in which the ROM computes its voices, takes its turns and receives its events. The rules are tested on the schedule of the ROM, and the clock is tested by the length of each pass. A failure of a write stream to conform can then be traced to one or the other.
+1. The clock goes along the instructions of the ROM without their data. At each branch the rules say which way the ROM goes, and the cycles of the path are added up. The rules stay in our own terms, and only the clock has the shape of the ROM.
+
+1. Three things take time in play: the voice loop, the choosing and starting of notes, and interrupts. A timer interrupts once a millisecond, and takes 128 to 139 µs. Each byte of MIDI interrupts as its last bit arrives. An interrupt waits for the end of an instruction, and for the short stretches in which the ROM holds interrupts off.
+
+1. The control half receives MIDI as bytes, each with the time at which it has arrived. A byte takes 320 µs on the wire.
+
+1. An interrupt stores a controller at once, even in the middle of computing a voice. Each modulation thus reads its source at its own time. A source which is not negative is read a second time if its amount is negative, and the two readings can differ.
+
+1. The **schedule** of a scenario is the order in which the ROM computes its voices, takes its turns and receives its events. The rules are tested on the schedule of the ROM, and the clock by whole write streams, for which the control half finds the schedule itself. A failure to conform can then be traced to one or the other.
 
 1. All arithmetic is in integers of the firmware's widths. The firmware's own tables, such as the 128-entry tables at `$F99D` for oscillator volume and at `$F91D` for level, give the values written.
 
@@ -390,8 +404,11 @@
 
 ### The control half
 
-1. How is the length of a pass made up? With eight notes it had means of 12.2 to 12.6 ms over random programs, and most of the variation was in the computing of the voices. How does it depend on the sequencer?
-1. Is a clock which counts cycles exact enough for a whole scenario? An error of 0.1% comes to more than half a pass in 8 s.
+1. How does the sequencer change the length of a pass, if a scenario is ever to play one?
+1. What does the OS do with the controllers which have no part in the model? A host can send any of them.
+1. What do sounding notes do when the program is changed or edited? In the ROM a note seems to copy most of its settings as it starts, so that an edit would be heard from the next note. Is that what the plugin should do?
+1. In what form does the engine carry the clock? The one we have reads the ROM, which the plugin cannot ship. The cycles of each stretch between two branches could be made into a table.
+1. How does a host's event become bytes with times? The notes of a chord on the wire arrive about 1 ms apart, or 0.6 ms with running status.
 1. Does a voice of the plugin have a calibration other than 0?
 1. Is there an audible lag between the filter and the amplifier, whose steps are 20 µs apart, and the pitch and volume, which come up to 3 ms before or after?
 1. Does the plugin offer layers and splits, given that an instance has one program? The control half has them, as the OS does. SQ8L loses them when it converts a program. One way with no change to the editor is to keep them on import, and to take the other programs from the same bank.
@@ -401,7 +418,6 @@
 1. How are voices beyond eight chosen? The rules for notes hold for any number, but the OS's lists have eight.
 1. With a part for each channel, a channel can start a new note while an old one is in its release. Is the bend then `HELD` by default, so that the old note stays in tune?
 1. Does the plugin offer the MIDI mode `MONO`, for controllers which send each note on a channel of its own?
-1. What timing tolerance is inaudible, and how do we find out?
 1. How much of `ModFollower` already agrees with the ROM?
 
 ### The DOC

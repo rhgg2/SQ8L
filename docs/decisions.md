@@ -2,6 +2,16 @@
 
 **This is the dated log of design decisions, newest first.**
 
+- **2026-12-31** — The clock of the control half is exact, so that conforming to the OS means
+  equality of the whole write stream, with no tolerance. A clock some microseconds out lets a note
+  or controller fall on the other side of a voice's computation, and a stream which differed would
+  then not show whether a rule or the clock was wrong. The clock walks the ROM's instructions and
+  the rules say which way each branch goes, so that only the clock has the shape of the ROM. An
+  oddity of the ROM which shapes the sound of a program is kept, since programs were made by ear
+  with it. A clear bug is not reproduced, and is listed in the design as an exception. Accidents
+  which cannot be heard are reproduced in the oracle's version, to keep its tests exact, and left
+  out of the plugin's.
+
 - **2026-12-30** — The control half gives notes to voices as the OS does, layers, splits and the
   MIDI mode MONO included, while what the plugin offers of these is left to phase 3. The picture of
   the firmware then holds for any program without an exception, and layers bear on which voice is

@@ -17,6 +17,7 @@ VOLUME_TABLE, LEVEL_TABLE = 0xf99d, 0xf91d
 
 (LFO, ENVELOPE, VELOCITY, STEEP, KEY, KEY_SCALED, WHEEL, PEDAL, EXTERNAL, PRESSURE,
  OFF) = 0, 3, 7, 8, 9, 10, 11, 12, 13, 14, 15
+CONTROLLER_NAMES = {WHEEL: "wheel", PEDAL: "pedal", EXTERNAL: "external"}  # as the fields of a part
 
 # In the DOC, plus the slot.
 FREQUENCY_LOW, FREQUENCY_HIGH, VOLUME, TABLE, CONTROL, SIZE = 0x00, 0x20, 0x40, 0x80, 0xa0, 0xc0
@@ -61,17 +62,34 @@ def new_doc():
     return doc
 
 
-class Oscillator:
-    """An oscillator's settings, from its ten bytes in a program, and its wave and tuning for a key."""
+@dataclass
+class Product:
+    """A modulation. The OS reads the source a second time where it is not negative and the amount is."""
+    source: int
+    amount: int
+    second_source: int
 
-    def __init__(self, settings, key):
+    @property
+    def value(self):
+        return self.source * self.amount + 256 * (self.source - self.second_source)
+
+
+class Oscillator:
+    """An oscillator's settings, from its ten bytes in a program, and its wave and tuning for a key.
+
+    One which is switched off keeps the sources of the oscillator before it, though their amounts are 0.
+    """
+
+    def __init__(self, settings, key, previous=None):
         self.semitones, self.fine, pitch_sources, *pitch_amounts, self.wave, volume, volume_sources = settings[:8]
         volume_amounts = settings[8:]
         self.pitch_slots = [(pitch_sources & 15, signed(pitch_amounts[0])), (pitch_sources >> 4, signed(pitch_amounts[1]))]
         self.volume_slots = [(volume_sources & 15, signed(volume_amounts[0])), (volume_sources >> 4, signed(volume_amounts[1]))]
         self.volume = volume & 127
-        if not volume & 128:
-            self.volume, self.volume_slots = 0, []
+        self.is_on = bool(volume >> 7)
+        if not self.is_on:
+            self.volume = 0
+            self.volume_slots = [(source, 0) for source, _ in previous.volume_slots] if previous else 2 * [(OFF, 0)]
         self.tune(key)
 
     def tune(self, key):
@@ -80,7 +98,7 @@ class Oscillator:
         entry = entry & 0xff00 | entry + zone & 0xff  # a zone below the first can pass the end of the page, and wraps
         settings_place = ZONE_SETTINGS + 4 * LOW_ROM[ZONES + entry]
         self.table, self.size, zone_semitones, zone_fine = LOW_ROM[settings_place:settings_place + 4]
-        semitones = signed(self.semitones + zone_semitones) - 36
+        self.transposition = semitones = signed(self.semitones + zone_semitones) - 36
         # The DOC's resolution, in the lowest bits of the size, takes up whole octaves, but no more than three below the
         # first. The sum has 8 bits, but whether it is negative is known before it wraps.
         octaves = -1
@@ -92,6 +110,7 @@ class Oscillator:
             semitones = signed(semitones + 12)
         self.size = self.size + octaves & 255
         self.offset = (semitones << 8) + self.fine + zone_fine
+        self.fine_carries = self.fine + zone_fine > 255
 
 
 @dataclass
@@ -102,7 +121,7 @@ class Part:
     pedal: int = 0
     external: int = 0
     pressure: int = 0  # taken by a voice as its note starts
-    volume: int = 127
+    volume: int = 126  # as the OS boots
 
 
 class Stepped:
@@ -128,7 +147,7 @@ class Glide:
     """The key from which a voice takes its pitch, with 8 fractional bits, on its way to the key of its note."""
 
     def __init__(self):
-        self.position, self.step_size = 0, 0
+        self.position, self.step_size, self.distance = 0, 0, 0
 
     @property
     def key(self):
@@ -139,7 +158,7 @@ class Glide:
 
     def aim(self, key, time):
         self.goal = key
-        distance = key - self.key
+        distance = self.distance = key - self.key
         if not time or not distance:
             self.position, self.step_size = key << 8, 0
             return
@@ -164,8 +183,20 @@ class Voice:
         self.lfos = [Lfo() for _ in range(3)]
         self.sources = 16 * [0]
         self.envelope_values = 4 * [0]
-        self.volumes, self.pan = 3 * [0], 0
-        self.level, self.filter = Stepped(0), Stepped(0)
+        self.set_unplayed()
+
+    def set_unplayed(self):
+        """The state in which the OS leaves a voice after booting. It belongs to no part."""
+        self.part, self.key, self.key_down, self.pressure, self.bend = Part(bend=0, volume=0), 0, False, 0, -64
+        self.envelopes, self.passes, self.lfo_sources = [deque() for _ in range(4)], 4 * [None], 3 * [OFF]
+        self.oscillators = [Oscillator(bytes(10), 0) for _ in range(3)]
+        for oscillator in self.oscillators:
+            oscillator.pitch_slots, oscillator.offset = 2 * [(OFF, 0)], 0
+        self.slots = [3 * self.number + place for place in range(3)]
+        self.volumes, self.pan, self.pan_goal = 3 * [0], 0, 0
+        self.pan_centre, self.pan_slot, self.filter_slots = 0, (OFF, 0), 2 * [(OFF, 0)]
+        self.final, self.cutoff, self.resonance, self.tracking = 0, 0, 0, 0
+        self.level, self.filter = Stepped(byte(LEVEL_TABLE)), Stepped(0)
 
     def start(self, program, part, key, velocity, from_zero, glide_from):
         """Begins a note, with its envelopes from 0 or from their values.
@@ -190,7 +221,7 @@ class Voice:
             settings = program[46 + 4 * i:50 + 4 * i]
             lfo.start(settings)
             self.lfo_sources.append((settings[1] >> 6) << 2 | settings[2] >> 6)
-        self.oscillators = [Oscillator(program[58 + 10 * i:68 + 10 * i], key) for i in range(3)]
+        self.oscillators = [Oscillator(program[58 + 10 * i:68 + 10 * i], key, self.oscillators[i]) for i in range(3)]
         (final, cutoff, resonance, filter_sources, filter_1, filter_2, tracking), pan, pan_amount = \
             program[88:95], program[100], program[101]
         rotated = (self.number % 2 == 0) != bool(cutoff >> 7)
@@ -258,32 +289,71 @@ class Voice:
     def ended(self):
         return not self.envelopes[3] and self.envelope_values[3] == 0
 
-    def modulation(self, slot):
-        source, amount = slot
-        return self.sources[source] * amount
+    def source(self, number):
+        """A source as it is now. An interrupt can change a controller at any time."""
+        if number in CONTROLLER_NAMES:
+            return getattr(self.part, CONTROLLER_NAMES[number])
+        return self.pressure if number == PRESSURE else self.sources[number]
+
+    def read(self, slot):
+        number, amount = slot
+        self.reading = number
+        source = self.source(number)
+        return Product(source, amount, source)
 
     def compute(self, settings):
         """The first half of the voice's work in a pass, and the first work of a note."""
-        self.sources[WHEEL:OFF] = self.part.wheel, self.part.pedal, self.part.external, self.pressure
+        for _ in self.computing(settings):
+            pass
+        return self.writes
+
+    def computing(self, settings):
+        """The same in stages. It yields after it reads each modulation or controller, and after each result."""
+        self.writes = []
         if self.key_down or not settings.bend_held:
             self.bend = self.part.bend - 64
+        yield
         bend = (64 if self.bend == 63 else self.bend) * 4 * settings.bend_range + settings.tuning
         self.glide.step()
         self.sources[KEY] = self.glide.key
         for i, lfo in enumerate(self.lfos):
-            self.sources[LFO + i] = lfo.step(self.sources[self.lfo_sources[i]])
-        writes = self.step_envelopes()
+            product = self.read((self.lfo_sources[i], 1))
+            self.sources[LFO + i] = lfo.step(product.source)
+            yield product
+        self.writes += self.step_envelopes()
+        yield
         for i, (slot, oscillator) in enumerate(zip(self.slots, self.oscillators)):
-            pitch = signed_word(bend + self.glide.position + sum(self.modulation(s) >> 1 for s in oscillator.pitch_slots))
-            rate = frequency(pitch + oscillator.offset)
-            modulation = signed_word(sum(map(self.modulation, oscillator.volume_slots)))
-            volume = byte(VOLUME_TABLE + clamp((modulation >> 7) + oscillator.volume, 127))
-            writes += [(FREQUENCY_LOW + slot, rate & 255), (FREQUENCY_HIGH + slot, rate >> 8),
-                       self.write_doc(VOLUME + slot, self.doc[VOLUME + slot] + volume >> 1)]
+            first = self.read(oscillator.volume_slots[0])
+            yield first
+            second = self.read(oscillator.volume_slots[1])
+            yield second
+            self.volume_modulation = signed_word(first.value + second.value)
+            volume = byte(VOLUME_TABLE + clamp((self.volume_modulation >> 7) + oscillator.volume, 127))
+            yield
+            first = self.read(oscillator.pitch_slots[0])
+            yield first
+            second = self.read(oscillator.pitch_slots[1])
+            yield second
+            pitch = signed_word(bend + self.glide.position + (first.value >> 1) + (second.value >> 1))
+            self.pitch = pitch + oscillator.offset
+            rate = frequency(self.pitch)
+            self.writes += [(FREQUENCY_LOW + slot, rate & 255), (FREQUENCY_HIGH + slot, rate >> 8),
+                            self.write_doc(VOLUME + slot, self.doc[VOLUME + slot] + volume >> 1)]
             self.volumes[i] = volume
-        self.aim()
-        self.pan_goal = clamp((signed_word(2 * self.modulation(self.pan_slot)) >> 8) + self.pan_centre, 255)
-        return writes
+            yield
+        self.aim_level()
+        yield
+        product = self.read(self.pan_slot)
+        yield product
+        self.pan_modulation = signed_word(2 * product.value) >> 8
+        self.pan_goal = clamp(self.pan_modulation + self.pan_centre, 255)
+        yield
+        first = self.read(self.filter_slots[0])
+        yield first
+        second = self.read(self.filter_slots[1])
+        yield second
+        self.aim_filter(signed_word(first.value + second.value))
+        yield
 
     def start_pan(self):
         """Follows compute in each pass, but not at the start of a note."""
@@ -293,22 +363,27 @@ class Voice:
         """As the note ends, halts the oscillators and clears the pressure. Later messages can still give it one."""
         writes = []
         for i, envelope in enumerate(self.envelopes):
-            if not envelope:
+            self.passes[i] = envelope.popleft() if envelope else None
+            if not self.passes[i]:
                 continue
-            self.envelope_values[i] = value = envelope.popleft()
+            self.envelope_values[i] = value = self.passes[i].value
             self.sources[ENVELOPE + i] = value >> 8
             if i == 3 and self.ended:
-                self.resonance, self.pan_slot = 0, (OFF, 0)
-                self.pressure = self.sources[PRESSURE] = 0
+                self.resonance, self.pan_slot = 0, (self.pan_slot[0], 0)
+                self.pressure = 0
                 controls = range(CONTROL + 3 * self.number, CONTROL + 3 * self.number + 3)
                 writes = [self.write_doc(control, self.doc[control] + 1 & 255) for control in controls]
         return writes
 
-    def aim(self):
-        """Finds the level and cutoff to which the next four steps go."""
+    def aim_level(self):
+        """Finds the level to which the next four steps go."""
         loudness = 2 * max(self.sources[ENVELOPE + 3], 0) * self.part.volume >> 8
         self.level_goal = byte(LEVEL_TABLE + (loudness * self.final >> 8))
-        modulation = signed_word(sum(map(self.modulation, self.filter_slots))) + self.tracking * self.sources[KEY]
+        self.level.aim(self.level_goal)
+
+    def aim_filter(self, modulation):
+        """The same for the cutoff."""
+        self.filter_modulation = modulation = modulation + self.tracking * self.sources[KEY]
         cutoff = (modulation >> 8) + self.cutoff
         if modulation > 0x7fff or cutoff > 127:
             self.cutoff_goal = 255
@@ -316,7 +391,6 @@ class Voice:
             self.cutoff_goal = 0
         else:
             self.cutoff_goal = min((modulation >> 7) + 2 * self.cutoff + self.calibration, 255)
-        self.level.aim(self.level_goal)
         self.filter.aim(self.cutoff_goal)
 
     def settle(self):

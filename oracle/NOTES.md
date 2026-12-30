@@ -15,6 +15,7 @@ evidence stays here.
 | `firmware/rules.py`, `tests/test_rules.py` | the rules of the envelopes and LFOs, confirmed on random programs |
 | `firmware/voice.py`, `tests/test_voice.py` | the rules from the modulation sources to the bytes written, confirmed in lockstep with the OS |
 | `firmware/notes.py`, `tests/test_voice.py` | the rules which give notes to voices, confirmed in the same run |
+| `firmware/clock.py`, `firmware/control.py`, `tests/test_clock.py` | the control half on a clock of its own, whose whole write streams are the OS's |
 | `firmware/disassemble.py` | disassembles the ROM, and finds bytes and the uses of an address in it |
 | `sound/play.py`, `tests/test_sound.py` | plays the ROM's writes through the reference sound half |
 | `sound/compare.py` | the same against the SQ8L engine, with an optional variant of `sound.cpp` |
@@ -231,8 +232,30 @@ This is from reading the port's `Master.cpp`, and was not measured.
    with eight.
 1. The computing of the voices took 8.26 ms of it with no notes, 8.29 to 8.34 ms with one and 8.58 to 8.78 ms with
    eight. The rest was 3.66 to 3.72 ms throughout. Interrupts are included in both.
+1. Every instruction was then traced over 24 random scenarios. The voice loop took 84% of the cycles, interrupts 14%, notes and
+   other events 1.6%, and the task which follows controllers 0.1%. In idling only the loop and the timer's interrupt run.
+1. The timer's interrupt takes 256, 266 or 278 cycles, or 128 to 139 µs. The difference is a countdown of five of its ticks, which
+   the loop sets twice a pass. The OS waits for it to end before the next half of a pass, which is always longer.
+1. The work of a voice's three oscillators took from 768 to 1011 cycles, mostly by the signs of their sources and amounts.
 1. A controller was stored between 0.06 and 0.19 ms after the last byte of its message, and mostly at 0.07 ms. Channel
    pressure reached the voices after 0.5 to 2.2 ms.
+
+### The clock
+
+1. The clock and the OS were compared by their paths, instruction by instruction, and then by their writes. In 300 random
+   scenarios of 7 s, every write was equal in address, byte and time. Some of them lifted keys by a velocity of 0, and some
+   set no controllers.
+1. This found that the OS boots each part with a volume of 126. The lockstep tests had always set a volume first.
+1. It found the second reading of a source, whose sign the OS corrects for after it multiplies. With 80 controllers in a scenario,
+   one changed between the two readings in 2 of the first 14.
+1. The settings used to be applied before the start of a scenario. They changed the passes up to it, and so moved the start
+   against the timer. They are now applied at the start.
+1. For the pressure of a channel the OS compares the register X with its first part, at `$8F5E`, without having loaded it. Whether it
+   tells the task for controllers thus depends on what was interrupted. `control.py` follows the part in X for this.
+1. A key of which one is held in its zone, and which is not that one, makes the OS look at the byte before the zone's keys. If that
+   byte is the same key, the OS drops the key which is held. This was read in the code at `$7AFE`, and is not modelled.
+1. Not covered: the MIDI mode `POLY`, controllers with other numbers than those of a part and the sustain pedal, program changes,
+   and SysEx. The clock stops with an error at a branch that it does not know.
 
 ### The LFOs of SQ8L
 

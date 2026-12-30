@@ -2,6 +2,8 @@
 
 tests/test_rules.py confirms them against the OS as it runs.
 """
+from typing import NamedTuple
+
 from firmware import read_rom
 
 ROM = read_rom("high")
@@ -27,20 +29,37 @@ def signed(value):
 
 # ---- envelopes ----
 
-def segment(value, target, time):
-    """The value in each pass as an envelope goes to its target in a time of 0 to 63; it has 8 fractional bits."""
+class Pass(NamedTuple):
+    """What one service pass does to an envelope."""
+    value: int  # with 8 fractional bits
+    stage: int  # the segment's place among the three of a note, or FIRST_RELEASE or LAST_RELEASE
+    distance: int  # of the whole segment
+    overflowed: bool
+    overshot: bool
+    is_last: bool
+
+
+FIRST_RELEASE, LAST_RELEASE = 3, 4
+
+
+def segment(value, target, time, stage):
+    """The passes in which an envelope goes to its target in a time of 0 to 63."""
     distance = target - (value >> 8)
     entry = byte(SLOPE_TABLE + signed(abs(distance))) - time  # a distance over 127 reads from before the table
     step = word(STEP_TABLE + 2 * ((entry + 64) % 128 - 64))  # the table runs from -64 to 63
     if step >= 1 << 15:  # the step is signed, so one this large points the other way, and mostly overflows
         step -= 1 << 16
-    for _ in range(word(TIME_TABLE + 2 * time) - 1):
+    count = word(TIME_TABLE + 2 * time)
+    for i in range(count):
+        overflowed = overshot = False
         if distance:
             value += step if distance > 0 else -step
-            if value != signed(value >> 8) << 8 | value & 255 or ((value >> 8) - target) * distance > 0:
-                value = target << 8
-        yield value
-    yield target << 8
+            overflowed = value != signed(value >> 8) << 8 | value & 255
+            overshot = not overflowed and ((value >> 8) - target) * distance > 0
+        is_last = i == count - 1
+        if overflowed or overshot or is_last:
+            value = target << 8
+        yield Pass(value, stage, distance, overflowed, overshot, is_last)
 
 
 class EnvelopeSettings:
@@ -53,31 +72,34 @@ class EnvelopeSettings:
         self.velocity_depth, self.steep = settings[7] >> 1, settings[7] & 1
         self.attack_velocity, self.keyboard = settings[8:]
 
+    def cuts(self, key, velocity):
+        """How much a note takes from each of the first three times."""
+        by_key = self.keyboard * 2 * max(key - 36, 0) >> 8
+        return self.attack_velocity * 2 * byte(LINEAR_VELOCITY + velocity) >> 8, by_key, by_key
+
 
 def note(settings, key, velocity, value=0, cycles=False):
-    """The value in each pass from the start of a note until its envelope is sustained, or ends if it cycles.
+    """The passes from the start of a note until its envelope is sustained, or ends if it cycles.
 
     The envelope starts from the value given.
     """
     loudness = 2 * byte((STEEP_VELOCITY if settings.steep else LINEAR_VELOCITY) + velocity)
     scale = 255 - (2 * settings.velocity_depth + settings.steep) + (2 * settings.velocity_depth * loudness >> 8)
-    attack_cut = settings.attack_velocity * 2 * byte(LINEAR_VELOCITY + velocity) >> 8
-    key_cut = settings.keyboard * 2 * max(key - 36, 0) >> 8
-    for level, time, cut in zip(settings.levels, settings.times, (attack_cut, key_cut, key_cut)):
-        for value in segment(value, level * scale >> 8, max(time - cut, 0)):
-            yield value
+    for stage, (level, time, cut) in enumerate(zip(settings.levels, settings.times, settings.cuts(key, velocity))):
+        yield from segment(value, level * scale >> 8, max(time - cut, 0), stage)
+        value = (level * scale >> 8) << 8
     if cycles and value >> 8:
         yield from release(settings, value)
 
 
 def release(settings, value):
-    """The value in each pass from the release of a note until its envelope ends."""
+    """The passes from the release of a note until its envelope ends."""
     time = settings.release_time
     if settings.two_part:
         halfway = (value >> 9) - 12
-        yield from segment(value, halfway, time)
+        yield from segment(value, halfway, time, FIRST_RELEASE)
         value, time = halfway << 8, FINAL_RELEASE_TIME
-    yield from segment(value, 0, time)
+    yield from segment(value, 0, time, LAST_RELEASE)
 
 
 # ---- LFOs ----
@@ -91,6 +113,7 @@ class Lfo:
     def __init__(self):
         self.phase = self.drift_place = 0
         self.start(bytes(4))
+        self.arrived = True  # until a note has played, a turn does nothing
 
     def start(self, settings):
         """Begins a note, given the four bytes of the LFO in the program."""

@@ -91,8 +91,9 @@ for _ in range(40):
         settings = EnvelopeSettings(raw)
         values = envelope_values(memory, index, passes)
         before = int((passes < np.flatnonzero(released)[index]).sum())
-        predicted = list(note(settings, key, velocity))
-        expected = predicted + (before - len(predicted)) * predicted[-1:] + list(release(settings, predicted[-1]))
+        predicted = [each.value for each in note(settings, key, velocity)]
+        ending = [each.value for each in release(settings, predicted[-1])]
+        expected = predicted + (before - len(predicted)) * predicted[-1:] + ending
         expected += (len(values) - len(expected)) * [0]
         if values != expected or before <= len(predicted):
             wrong.append((raw.hex(" "), key, velocity, differing(values, expected), len(values), len(expected)))

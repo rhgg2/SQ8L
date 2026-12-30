@@ -31,13 +31,11 @@ building of the engine.
 
 ## Landed  (newest first; prune below ~4)
 
+- 2026-12-31 oracle: run the control half on an exact clock of its own (§ The control half)
 - 2026-12-30 oracle: confirm the OS's choice of voices, with glides and layers (§ Notes)
 - 2026-12-30 oracle: hold controllers by part, and confirm tuning and bend settings (§ Parts)
 - 2026-12-30 oracle: confirm the OS's modulation rules on random programs (§ Modulation)
-- 2026-12-30 oracle: confirm the OS's envelope and LFO rules on random programs (§ The control half)
 
 ## Queued (current phase)
 
-3. Find what makes up the length of a pass, and predict it: the cycles of each branch of the voice code, of starting a
-   note, and of the OS's other tasks and interrupts. Then let the control half run on its own clock, and compare whole
-   write streams. This is the last item of the phase. (§ The control half)
+(empty — run /plan-next to queue the next phase.)

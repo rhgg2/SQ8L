@@ -212,10 +212,11 @@ def run_scenario(library, scenario, watched=(0, 0), loading_time=LOADING_TIME):
     machine.boot()
     machine.load_program(scenario.program)
     machine.run_until(machine.now + loading_time)
+    machine.finish_round()
+    # The settings change the length of a pass, so that before this they would move the start against the OS's timer.
     machine.apply(scenario.settings)
     for number, program in scenario.bank.items():
         machine.store_program(number, program)
-    machine.finish_round()
     machine.watch(*watched)
     start = library.sq80_clock(machine.machine)
     for time, message in scenario.messages:
