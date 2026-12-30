@@ -27,7 +27,11 @@ CALIBRATE, CALIBRATED = 0xfd, 0xff
 # The OS's ENABLE setting on its MIDI page, whose last choice, KS+CT+PC+SS+SX, admits SysEx.
 MIDI_ENABLE, ENABLE_SYSEX = 0xe3, 4
 PROGRAM_SIZE = 102
+FACTORY_PROGRAMS = 0x3000  # in the low ROM
 LOADING_TIME = 0.5
+
+# The instruction after which the voice loop begins a round of eight service passes, one for each voice's turn.
+ROUND_START = 0xea51
 
 ACCESS = np.dtype([("time", "<u8"), ("pc", "<u2"), ("address", "<u2"), ("port", "u1"), ("value", "u1"),
                    ("padding", "u1", 2)])
@@ -50,6 +54,7 @@ def load_library():
         "sq80_new": ([ctypes.c_char_p, ctypes.c_char_p], machine),
         "sq80_free": ([machine], None),
         "sq80_run_until": ([machine, time], ctypes.c_bool),
+        "sq80_run_past": ([machine, ctypes.c_uint16, time], ctypes.c_bool),
         "sq80_clock": ([machine], time),
         "sq80_instruction": ([machine], ctypes.c_uint16),
         "sq80_ram": ([machine], ctypes.POINTER(byte)),
@@ -73,10 +78,16 @@ def read_rom(half):
         return archive.read(archive.namelist()[0])
 
 
+def factory_programs():
+    """The 40 programs of the ROM, of 102 bytes each."""
+    bank = read_rom("low")[FACTORY_PROGRAMS:FACTORY_PROGRAMS + 40 * PROGRAM_SIZE]
+    return [bank[start:start + PROGRAM_SIZE] for start in range(0, len(bank), PROGRAM_SIZE)]
+
+
 class Scenario(NamedTuple):
     """A performance: a program of 102 bytes, MIDI messages as pairs of time and bytes, and a duration.
 
-    Times are in seconds from LOADING_TIME after the program is sent.
+    Times are in seconds from the first start of a round which is at least LOADING_TIME after the program is sent.
     """
     program: bytes
     messages: list
@@ -120,6 +131,11 @@ class Sq80:
             address = self.library.sq80_instruction(self.machine)
             raise RuntimeError(f"undefined opcode at ${address:04X}, {self.now:.6f} s")
 
+    def finish_round(self):
+        """Runs until the voice loop begins its next round."""
+        if not self.library.sq80_run_past(self.machine, ROUND_START, round((self.now + 1) * MASTER_CLOCK)):
+            raise RuntimeError(f"no round began before {self.now:.6f} s")
+
     def boot(self):
         """Runs from power-on until the OS has shown its programs and is ready for MIDI."""
         self.controls[PITCH_WHEEL] = 128
@@ -144,16 +160,28 @@ class Sq80:
         return np.frombuffer(ctypes.string_at(source, length * ACCESS.itemsize), ACCESS)
 
 
-def reference_stream(library, scenario):
-    """The writes to the DOC and the DAC in a scenario, with times in master clocks from its start."""
+def run_scenario(library, scenario, watched=(0, 0), loading_time=LOADING_TIME):
+    """Returns the machine at the end of a scenario, with its log, and the scenario's start in master clocks.
+
+    Writes to memory from the first address of watched up to the second are logged from the start.
+    """
     machine = Sq80(library)
     machine.boot()
     machine.load_program(scenario.program)
-    start = round((machine.now + LOADING_TIME) * MASTER_CLOCK)
-    end = start + round(scenario.duration * MASTER_CLOCK)
+    machine.run_until(machine.now + loading_time)
+    machine.finish_round()
+    machine.watch(*watched)
+    start = library.sq80_clock(machine.machine)
     for time, message in scenario.messages:
         machine.send(MIDI, start / MASTER_CLOCK + time, message)
-    machine.run_until(end / MASTER_CLOCK)
+    machine.run_until(start / MASTER_CLOCK + scenario.duration)
+    return machine, start
+
+
+def reference_stream(library, scenario, loading_time=LOADING_TIME):
+    """The writes to the DOC and the DAC in a scenario, with times in master clocks from its start."""
+    machine, start = run_scenario(library, scenario, loading_time=loading_time)
+    end = start + round(scenario.duration * MASTER_CLOCK)
     log = machine.log()
     written = np.isin(log["port"], [PORTS.index("doc"), PORTS.index("dac")])
     stream = log[written & (log["time"] >= start) & (log["time"] < end)]

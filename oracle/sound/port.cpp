@@ -1,4 +1,4 @@
-// Plays a list of MIDI events on the SQ8L engine of src/engine/, and compares its programs with the SQ-80's.
+// Plays a list of MIDI events on the SQ8L engine of src/engine/, and converts programs of the SQ-80 to its own.
 // Built by compare.py.
 #include <algorithm>
 #include <cstdint>
@@ -9,14 +9,18 @@
 #include "Synth.h"
 #include "SysEx.h"
 
+// program: the 540 bytes of an SQ8L program
 // events: count rows of sample, status, key and velocity, in order of sample
 // levels: the greatest amplifier level of any voice, 0 to 255, at the end of each block
 // cutoffs: the filter cutoff of that voice, 0 to 255
-extern "C" void port_play(int program, const int32_t* events, int count, int samples, int block, float* left,
-                          float* right, int32_t* levels, int32_t* cutoffs)
+// volumes: rows of the volumes of its three oscillators, 0 to 127 with 8 fractional bits
+// lfos: rows of the outputs of its first three LFOs
+extern "C" void port_play(const uint8_t* program, const int32_t* events, int count, int samples, int block,
+                          float* left, float* right, int32_t* levels, int32_t* cutoffs, int32_t* volumes,
+                          int32_t* lfos)
 {
     sq8l::Synth synth(48000.0f);
-    synth.setProgram(program);
+    std::memcpy(synth.editBuffer().current().bytes, program, sq8l::kProgramSize);
     int next = 0;
     for (int start = 0; start < samples; start += block)
     {
@@ -36,16 +40,27 @@ extern "C" void port_play(int program, const int32_t* events, int count, int sam
             return a.level < b.level;
         });
         levels[start / block] = loudest->level;
-        cutoffs[start / block] = synth.master().filter(int(loudest - std::begin(amps)), 0).cutoff;
+        const int voice = int(loudest - std::begin(amps));
+        cutoffs[start / block] = synth.master().filter(voice, 0).cutoff;
+        for (int i = 0; i < 3; ++i)
+        {
+            volumes[3 * (start / block) + i] = synth.modules().docVoiceParams(voice).osc[i].level;
+            lfos[3 * (start / block) + i] = synth.modules().lfo[voice][i].output;
+        }
     }
 }
 
-// Whether the 102 bytes of an SQ-80 program convert, as SQ8L converts its factory bank, to the program at index.
-extern "C" bool port_is_program(int index, const uint8_t* raw)
+extern "C" void port_factory_program(int index, uint8_t* program)
 {
     sq8l::Synth synth(48000.0f);
     synth.setProgram(index);
+    std::memcpy(program, synth.editBuffer().current().bytes, sq8l::kProgramSize);
+}
+
+// Converts the 102 bytes of an SQ-80 program as SQ8L converted its factory bank.
+extern "C" void port_convert(const uint8_t* raw, uint8_t* program)
+{
     sq8l::Program converted;
     sq8l::sysex::programFromSq80Bytes(raw, converted, 1, 0, 4, -12);
-    return !std::memcmp(converted.bytes, synth.editBuffer().current().bytes, sizeof converted.bytes);
+    std::memcpy(program, converted.bytes, sq8l::kProgramSize);
 }

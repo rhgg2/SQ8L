@@ -12,10 +12,11 @@ evidence stays here.
 |---|---|
 | `spice/vcf.py`, `tests/test_circuit.py` | the CEM3379 filter in ngspice |
 | `firmware/firmware.py`, `tests/test_firmware.py` | boots OS 1.8 and logs its writes |
+| `firmware/rules.py`, `tests/test_rules.py` | the rules of the envelopes and LFOs, confirmed on random programs |
 | `firmware/disassemble.py` | disassembles the ROM, and finds bytes in it |
 | `sound/play.py`, `tests/test_sound.py` | plays the ROM's writes through the reference sound half |
 | `sound/compare.py` | the same against the SQ8L engine, with an optional variant of `sound.cpp` |
-| `sound/levels.py`, `tests/test_engines.py` | the OS's levels, cutoffs and programs against the SQ8L engine's |
+| `sound/levels.py`, `tests/test_engines.py` | the OS's levels, cutoffs, LFOs and programs against the SQ8L engine's |
 | `tests/test_cpu6809.py` | our 6809 against another emulator |
 
 Each file's header has its command. The downloads are in `original/sq80/`, which git ignores: the OS
@@ -37,17 +38,26 @@ apart from `$4070`. `firmware.py` can log the writes to a range of memory, with 
 | `$F3FD` | computes one voice, ending in its pitch, first volume step and first pan step |
 | `$F1AB` | second volume and pan step of a voice, and its resonance |
 | `$F1DE` | one of the four level and filter steps, for all eight voices |
-| `$F23B` | three calls for one voice in each pass, so each voice's turn is every 96 ms; purpose unknown |
+| `$F23B` | the turn: one step of delay or drift for each LFO of one voice, whose number is in `$61` |
+| `$F265`, `$F2D6` | start an LFO, and advance it by one pass |
+| `$F332`, `$F343`, `$F36B` | a turn with rising depth, with falling depth, and with drift |
+| `$E9E9`, `$E9E4` | start a note on a free voice, and on one which may keep its envelopes' values |
+| `$F38B` | looks up a note's velocity in both tables |
+| `$EB48` | sets the table of the 16 modulation sources, at `$68` in RAM |
 | `$EFCB` | computes a voice's level code |
 | `$EEEA`, `$EEAA` | start and release a voice's four envelopes |
 | `$EF7E` | starts a segment of an envelope |
 | `$EDCF`, `$EDEF` | one pass of a rising and of a falling envelope |
 | `$FF1D`, `$FB9D`, `$FC9D` | envelope tables: passes for a time, logarithm of a distance, step |
+| `$FA1D`, `$FA9D` | tables of 128: linear and steep velocity |
+| `$FD9D`, `$FE9D` | tables of noise and of drift, indexed from −128 to 127 |
+| `$FF9D` | table of 7: in which of seven passes a slow LFO steps |
 | `$F91D` | table of 128: level to DAC code, from 9 to 255 |
 | `$F99D` | table of 128: oscillator volume to DOC volume |
 
 The four envelopes of a voice are 18 bytes apart from `Y`. In each, bytes 10 and 11 are the value, 12 and 13
-the step, 14 the target, 15 and 16 the passes left, and 26 is T4 with the *R* flag in bit 7. The factory
+the step, 14 the target, 15 and 16 the passes left, and 26 is T4 with the *R* flag in bit 7. The three LFOs come before `Y`, 14 bytes
+apart from `Y` − 112. In each, byte 0 is the phase, 1 the frequency, 5 the depth and 13 the output. The factory
 programs are at `$3000` in the low ROM: 40 of 102 bytes, in the format of SysEx without its nybbles.
 
 In RAM, the edit buffer is at `$0D30` and the internal bank at `$1010`, both in the format of the factory
@@ -124,6 +134,36 @@ right order, nearly all of them end in a zero byte at the end of their table.
    in SQ8L, and the released note kept within about 1 dB of SQ8L's for 1.4 s.
 1. In MALLET the OS puts oscillators 1, 2 and 3 of the program in the second, third and first slots of the voice.
    Volumes must be paired so when they are compared with SQ8L's.
+
+### The rules of the envelopes and LFOs
+
+1. The rules were read from the code, and then tried on programs made at random. This found two things missed in
+   reading: a distance over 127 is a negative index into the table at `$FB9D`, and a step of 128 or more overflows.
+1. A note can start between the last voice of a pass and the turn, 1.7 ms later. Its LFOs then take that turn.
+1. While the OS waits after booting, nothing in the voices' records changes. Scenarios started at a round after
+   waits of 0.5 s to 0.71 s gave the same writes in the same order, with times within 0.24 ms.
+
+### The LFOs of SQ8L
+
+1. SQ8L's rule for the phase, its waveforms and its tables of noise and drift are the ROM's.
+1. Its passes have a fixed rate of 83.59 Hz. Its output comes one pass later, and is rounded up where negative, so
+   that it is 1 higher in most of those passes.
+1. It steps the depth and the drift every 8⅛ passes from the start of the note, where the ROM waits for a turn.
+1. It has no drift at frequencies below 7. With a delay of 0 it drifts where the ROM does not.
+
+### Velocity
+
+1. SQ8L's two tables of velocity are the ROM's. It also puts the source VEL through the linear one, while the ROM
+   uses the velocity itself.
+1. The table takes 3 from a velocity of 80, and 7 from 100 and 112. SQ-BRS's cutoff in SQ8L is lower by just these
+   amounts throughout a note.
+1. SQ8L loses the bit which selects the steep table when it converts a program of the SQ-80. Five of the 40 factory
+   programs have it set in some envelope: MALLET, FRTBAS, SQ-STR, ANAREV and HAMDUL.
+1. The second envelope of MALLET has it, and sets the volume of the third oscillator. With the bit cleared in the
+   program which the OS plays, the difference in volume falls from between 11 and 18 of 127 to under 5. Most of
+   the rest is the step of the envelope, which the ROM's table has as 0.79 a pass and exact division as 0.82.
+1. The bit cannot be restored in SQ8L's program, by adding 64 to its LV. SQ8L's arithmetic for the steep table is
+   not the ROM's, and the oscillator then starts at a volume of 23 in place of 124.
 
 ### Comparisons with SQ8L
 

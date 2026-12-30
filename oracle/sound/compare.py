@@ -15,6 +15,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -29,6 +30,7 @@ BLOCK = 256
 SECONDS = 4.4
 NAMES = ("BELTOM", "MALLET", "HAUNT", "SQ-BRS", "TOMTWO", "FLOON", "HUSH", "CLIOPE")
 FACTORY_BANK = 384  # where SQ8L keeps the SQ-80's factory programs
+PORT_PROGRAM_SIZE = 540
 OCTAVES = (125, 250, 500, 1000, 2000, 4000, 8000)
 RELEASE = 0.9
 NOTE = [(0.0, RELEASE, [67])]
@@ -55,24 +57,52 @@ def load_port():
         subprocess.run(["c++", "-shared", "-o", built, *objects], check=True)
         library = ctypes.CDLL(str(built))
     library.port_play.restype = None
-    library.port_play.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
-    library.port_is_program.restype = ctypes.c_bool
-    library.port_is_program.argtypes = [ctypes.c_int, ctypes.c_char_p]
+    library.port_play.argtypes = [ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  *6 * [ctypes.c_void_p]]
+    library.port_factory_program.restype = None
+    library.port_factory_program.argtypes = [ctypes.c_int, ctypes.c_char_p]
+    library.port_convert.restype = None
+    library.port_convert.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
     return library
 
 
-def play_port(library, program, phrase=PHRASE):
-    """Returns the audio, and the level and cutoff of the loudest voice at the end of each BLOCK samples."""
-    events = sorted((round((start + end) * RATE), status, key, velocity)
+def factory_program(library, index):
+    """SQ8L's program for one of the SQ-80's factory programs, which count from 0."""
+    program = ctypes.create_string_buffer(PORT_PROGRAM_SIZE)
+    library.port_factory_program(FACTORY_BANK + index, program)
+    return program.raw
+
+
+def converted_program(library, raw):
+    """SQ8L's program for the 102 bytes of an SQ-80 program."""
+    program = ctypes.create_string_buffer(PORT_PROGRAM_SIZE)
+    library.port_convert(raw, program)
+    return program.raw
+
+
+class Played(NamedTuple):
+    """The audio, and the state of the loudest voice at the end of each block."""
+    audio: np.ndarray
+    levels: np.ndarray
+    cutoffs: np.ndarray
+    volumes: np.ndarray  # of its three oscillators, from 0 to 127
+    lfos: np.ndarray
+
+
+def play_port(library, program, phrase=PHRASE, velocity=100, block=BLOCK):
+    """Plays the phrase on one of SQ8L's programs of 540 bytes."""
+    events = sorted((round((start + end) * RATE), status, key, strength)
                     for start, length, keys in phrase for key in keys
-                    for end, status, velocity in ((0, 0x90, 100), (length, 0x80, 0)))
+                    for end, status, strength in ((0, 0x90, velocity), (length, 0x80, 0)))
     rows = np.array(events, np.int32)
     channels = np.zeros((2, round(SECONDS * RATE)), np.float32)
-    levels, cutoffs = np.empty((2, -(-channels.shape[1] // BLOCK)), np.int32)
-    library.port_play(program, rows.ctypes.data, len(rows), channels.shape[1], BLOCK, channels[0].ctypes.data,
-                      channels[1].ctypes.data, levels.ctypes.data, cutoffs.ctypes.data)
-    return channels.T.astype(float), levels, cutoffs
+    blocks = -(-channels.shape[1] // block)
+    levels, cutoffs = np.empty((2, blocks), np.int32)
+    volumes, lfos = np.empty((2, blocks, 3), np.int32)
+    library.port_play(program, rows.ctypes.data, len(rows), channels.shape[1], block, channels[0].ctypes.data,
+                      channels[1].ctypes.data, levels.ctypes.data, cutoffs.ctypes.data, volumes.ctypes.data,
+                      lfos.ctypes.data)
+    return Played(channels.T.astype(float), levels, cutoffs, volumes / 256, lfos)
 
 
 def play_reference(firmware, renderer, wave_rom, program, phrase=PHRASE):
@@ -115,7 +145,7 @@ def main():
     for program, name in enumerate(NAMES):
         reference, released, held = (play_reference(firmware, renderer, wave_rom, program, phrase)
                                      for phrase in (PHRASE, NOTE, HELD_NOTE))
-        sq8l, sq8l_released, sq8l_held = (play_port(port, FACTORY_BANK + program, phrase)[0]
+        sq8l, sq8l_released, sq8l_held = (play_port(port, factory_program(port, program), phrase).audio
                                           for phrase in (PHRASE, NOTE, HELD_NOTE))
         pairs = zip(falls(sq8l_released, sq8l_held), falls(released, held))
         differences = octave_levels(reference) - octave_levels(sq8l)

@@ -105,6 +105,18 @@ public:
         return !cpu.illegal;
     }
 
+    // Runs until the instruction at an address has been executed; returns false if that is not by the given time.
+    bool runPast(uint16_t address, uint64_t end)
+    {
+        while (clock < end && !cpu.illegal)
+        {
+            cpu.step();
+            if (cpu.instruction == address)
+                return true;
+        }
+        return false;
+    }
+
     Cpu6809<Machine> cpu;
     Duart2681 duart;
     std::vector<Access> log;
@@ -185,6 +197,7 @@ extern "C"
 Machine* sq80_new(const uint8_t* low, const uint8_t* high) { return new Machine(low, high); }
 void sq80_free(Machine* m) { delete m; }
 bool sq80_run_until(Machine* m, uint64_t end) { return m->runUntil(end); }
+bool sq80_run_past(Machine* m, uint16_t address, uint64_t end) { return m->runPast(address, end); }
 uint64_t sq80_clock(const Machine* m) { return m->clock; }
 uint16_t sq80_instruction(const Machine* m) { return m->cpu.instruction; }
 uint8_t* sq80_ram(Machine* m) { return m->ram; }

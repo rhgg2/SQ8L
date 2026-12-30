@@ -19,20 +19,23 @@ building of the engine.
    filter, the saturation of its resonance, and the length of the channel strobe. With them goes the
    DOC's volume curve, which is borrowed from the Apple IIgs and differs from SQ8L's at the quiet end.
    Settled when each has evidence from a real SQ-80, or we agree to leave it to the ear.
+   Two experiments are proposed for its queue:
+   - Render some programs with three versions of the filter's stages, and compare them by ear: the tanh, the tanh
+     with an asymmetry fitted to the transistor netlist, and the transistors themselves, solved in our own code.
+     First find which harmonics the transistors add. We lean towards transistors. (§ The voice circuit)
+   - Search for evidence of the CEM3379's own circuit, its resonance path included, in patents, die photographs and
+     recreated chips. The transistor stage is from the CEM3372's patent, with guessed parameters. (§ The voice circuit)
 3. **Phase 3 — What is the engine in the plugin?** (§ Two engines, § Rates, § Extensions) — its cost
    in real time, its voices beyond eight, and its place beside the SQ8L engine. Settled when the
    design doc could be planned as a build.
 
 ## Landed  (newest first; prune below ~4)
 
+- 2026-12-30 oracle: confirm the OS's envelope and LFO rules on random programs (§ The control half)
 - 2026-12-30 oracle: load our own programs by SysEx, and hash reference streams (§ The firmware oracle)
 - 2026-12-30 oracle: measure releases against the held note, and compare cutoffs (§ Evidence)
 - 2026-12-30 oracle: compare the OS's envelopes and levels with SQ8L's (§ The control half)
-- 2026-12-30 oracle: open the voice amplifier at 0.22 V, linear above (§ The voice circuit)
 
 ## Queued (current phase)
 
-3. With programs which isolate one LFO each, find at what rate and in which firmware task they advance,
-   and compare them with `src/engine/Lfo.cpp`. Confirm the rules of the envelopes before the release too.
-   In the same way, find the firmware's velocity curve, and why MALLET's third oscillator is quieter than SQ8L's.
-   (§ The control half)
+(empty — run /plan-next to queue the next phase.)

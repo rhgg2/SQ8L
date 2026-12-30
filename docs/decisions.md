@@ -2,6 +2,12 @@
 
 **This is the dated log of design decisions, newest first.**
 
+- **2026-12-30** — A scenario starts at the beginning of a round of eight service passes, on a
+  freshly booted machine. The place in the round decides when the delay of an LFO first steps, and
+  it is the only state which changes while the OS waits. The control half can thus start from one
+  fixed state, as can an instance of the plugin, and nothing in the ROM's memory is altered. Other
+  phases of the LFOs are reached by the notes of the scenario itself.
+
 - **2026-12-30** — The program of a scenario reaches the OS as a SysEx dump to its edit buffer.
   Writing it into a slot of the internal bank in memory plays the same notes, but the dump could
   also be sent to a real SQ-80. The cost is that a scenario has one program.

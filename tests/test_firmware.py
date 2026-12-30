@@ -10,19 +10,13 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle" / "firmware"))
-from firmware import (LOADING_TIME, MASTER_CLOCK, MIDI, MOD_WHEEL, PORTS, PROGRAM_SIZE, Scenario, Sq80, load_library,
-                      read_rom, reference_stream)
+from firmware import (LOADING_TIME, MASTER_CLOCK, MIDI, MOD_WHEEL, PORTS, PROGRAM_SIZE, Scenario, Sq80,
+                      factory_programs, load_library, reference_stream)
 
 PITCH, PITCH_HIGH, VOLUME, CONTROL, TABLE, ENABLE, CONVERTER = 0x00, 0x20, 0x40, 0xa0, 0xc0, 0xe1, 0xe2
 FILTER, RESONANCE, PAN, LEVEL = 0xf0, 0xe8, 0xd8, 0xb8
 
-# The first voice's envelope 4 in memory: its value in two bytes, its ticks left, and its T4 with the R flag.
-ENVELOPE_VALUE, ENVELOPE_TICKS, ENVELOPE_T4 = 0x40b0, 0x40b5, 0x40c0
-TIME_TABLE, SLOPE_TABLE, STEP_TABLE = 0xff1d, 0xfb9d, 0xfc9d
-SEGMENT_START = 0xefb1
-
 EDIT_BUFFER = 0x0d30
-FACTORY_PROGRAMS = 0x3000  # in the low ROM
 
 # A program of our own: LFO 1 and the mod wheel move the filter, and LFO 1 the pitch of oscillator 1.
 ENVELOPE = bytes([126, 80, 60, 5, 20, 20, 15, 0, 0, 0])  # three levels, four times, velocity twice, keyboard
@@ -38,8 +32,8 @@ OSCILLATOR_1_LEVEL = 64
 
 # The hashes of our scenarios' reference streams. A failure prints the new hash, which replaces the old one
 # if the change to the oracle was meant.
-NOTE_HASH = "e95c874e41919fe503cf4bb3802b2ceb22873d5a80924f36abdf6284dd49d36d"
-CHORD_HASH = "5b9dea1422f500705673ce597b9df06905d67d08534f15f4cd07817b2cc39973"
+NOTE_HASH = "684e7937e49deafd05812bbf283129f4283f39d6249063637d8d16bd2396a041"
+CHORD_HASH = "add786a7bdde24c1c24f3479c2cd6d5df1ad835e4e300a9405e37baa1c34293f"
 
 failures = 0
 library = load_library()
@@ -55,10 +49,10 @@ def play(keys, held=1.0, released=0.5, program=0):
     """Boots, holds the keys together, and returns the machine with the times of press and release."""
     machine = Sq80(library)
     machine.boot()
-    machine.watch(ENVELOPE_VALUE, ENVELOPE_T4 + 1)
     if program:
         machine.send(MIDI, machine.now, [0xc0, program])
         machine.run_until(machine.now + 0.5)
+    machine.finish_round()
     press = machine.now
     machine.send(MIDI, press, [byte for key in keys for byte in (0x90, key, 100)])
     machine.send(MIDI, press + held, [byte for key in keys for byte in (0x80, key, 0)])
@@ -132,52 +126,6 @@ chips = [registers[TABLE + slot] >> 7 for slot in range(24)]
 ahead = [registers[CONTROL + slot] >> 7 == chips[(slot + 1) % 24] for slot in range(24)]
 check("control bit 7 is written a slot ahead", all(ahead) and set(chips) == {0, 1}, f"{sum(ahead)} of 24")
 
-rom = read_rom("high")
-
-
-def word(address):
-    return int.from_bytes(rom[address - 0x8000:address - 0x7ffe], "big")
-
-
-def segment(value, target, time):
-    """The values written as an envelope goes to its target in a time of 0 to 63; they have 8 fractional bits."""
-    distance = target - (value >> 8)
-    entry = rom[SLOPE_TABLE - 0x8000 + abs(distance)] - time
-    step = word(STEP_TABLE + 2 * ((entry + 64) % 128 - 64))  # the table runs from -64 to 63
-    for _ in range(word(TIME_TABLE + 2 * time)):
-        if distance:
-            value += step if distance > 0 else -step
-            if ((value >> 8) - target) * distance > 0:
-                value = target << 8
-            yield value
-    yield target << 8
-
-
-def release_of(value, time, two_part):
-    if two_part:
-        halfway = (value >> 9) - 12
-        yield from segment(value, halfway, time)
-        value, time = halfway << 8, 39
-    yield from segment(value, 0, time)
-
-
-for name, program, two_part in (("MALLET", 1, True), ("FLOON", 5, True), ("HUSH", 6, False)):
-    machine, press, release = play([67], held=0.9, released=5, program=program)
-    memory = machine.written("memory")
-    t4 = int(at(memory, ENVELOPE_T4)["value"][-1])
-    started = (memory["pc"] == SEGMENT_START) & (memory["time"] > release * MASTER_CLOCK)
-    start = np.flatnonzero(started)[0]
-
-    def values(part):
-        pairs = [at(part, ENVELOPE_VALUE + i)["value"].astype(int) for i in range(2)]
-        return ((pairs[0] ^ 0x80) - 0x80 << 8 | pairs[1]).tolist()
-
-    expected = list(release_of(values(memory[:start])[-1], t4 & 0x3f, two_part))
-    found = values(memory[start:])
-    check(f"{name}'s release is in {1 + two_part} part{'s' * two_part}", t4 >> 7 == two_part, f"T4 is ${t4:02X}")
-    check(f"the values of {name}'s release are as predicted", len(found) > 40 and found == expected,
-          f"{len(found)} from {expected[0] / 256:.1f} to {expected[-1] / 256:.1f}")
-
 machine = Sq80(library)
 machine.boot()
 machine.load_program(OWN_PROGRAM)
@@ -197,10 +145,10 @@ def first_voice(stream):
     return [stream["value"][sounding & chip & (stream["address"] == address)] for chip, address in places]
 
 
-mallet = read_rom("low")[FACTORY_PROGRAMS + PROGRAM_SIZE:FACTORY_PROGRAMS + 2 * PROGRAM_SIZE]
+mallet = factory_programs()[1]
 machine, press, release = play([60], program=1)
 chosen = first_voice(between(machine.log(), press, release))
-note = [(0.1, [0x90, 60, 100])]
+note = [(0, [0x90, 60, 100])]
 sent, own = (first_voice(reference_stream(library, Scenario(program, note, 1.1))) for program in (mallet, OWN_PROGRAM))
 
 
@@ -231,6 +179,15 @@ for name, messages, expected in (("a note", single_note, NOTE_HASH), ("a chord w
     found[name] = stream_hash(stream)
     check(f"the reference stream of {name} is unchanged", found[name] == expected,
           f"{len(stream)} writes, {found[name]}")
+
+# A round lasts 96 ms, so that these waits end at different places in one.
+streams = [reference_stream(library, Scenario(OWN_PROGRAM, single_note, 2), LOADING_TIME + wait) for wait in (0, 0.13, 0.21)]
+writes = [[stream[field].tolist() for field in ("port", "address", "value")] for stream in streams]
+fewest = min(map(len, streams))
+same = all([field[:fewest] for field in other] == [field[:fewest] for field in writes[0]] for other in writes[1:])
+apart = max(np.abs(stream["time"][:fewest].astype(float) - streams[0]["time"][:fewest]).max() for stream in streams)
+check("a scenario's writes do not depend on the wait before it", same and fewest > 10000,
+      f"{fewest} writes, within {apart / MASTER_CLOCK * 1e3:.3f} ms")
 
 louder = bytearray(OWN_PROGRAM)
 louder[OSCILLATOR_1_LEVEL] += 2

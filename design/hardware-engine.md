@@ -30,7 +30,9 @@
 
 1. The program of a scenario is sent to the OS as a SysEx dump of a single program, with the OS set to admit SysEx. It arrives in the edit buffer, and the notes which follow play it.
 
-1. A scenario starts 0.5 s after its program is sent. The times of its MIDI events, and of the writes in its reference stream, are counted from there.
+1. A scenario starts with the first round of service passes to begin at least 0.5 s after its program is sent. A round is defined in the next section. The times of the scenario's MIDI events, and of the writes in its reference stream, are counted from there.
+
+1. The machine is freshly booted for each scenario, and its LFOs stand still until a voice has played. The place in the round is thus the only state which changes while the OS waits, so that the start of a scenario is always the same.
 
 1. The ROM is supplied by the developer, as `SQ8L.dll` is for the existing tests. The repository holds hashes of reference streams.
 
@@ -44,6 +46,8 @@
 
 1. The even voices are computed in the first half of a pass, and the odd voices in the second.
 
+1. The last work of a pass is a **turn**, which is given to one voice. The voices take turns in order, and a **round** is the eight passes from the turn of the first voice to that of the eighth. It lasts 96 ms.
+
 1. A voice's bytes are written at different rates:
    - *pitch*: once a pass, when the voice is computed;
    - *oscillator volume* and *pan*: twice, first the mean of the old and new values, and then the new value half a pass later;
@@ -56,13 +60,37 @@
 
 1. The rules of the control half are read from the code of the ROM, and stated here in our own terms. The control half is written from these statements.
 
-1. A rule is **confirmed** when it predicts, pass by pass, the values which the ROM holds in memory as it runs.
+1. A rule is **confirmed** when it predicts, pass by pass, the values which the ROM holds in memory as it runs. The rules of the envelopes and LFOs below are confirmed.
 
 1. The value of an envelope has 8 fractional bits. It moves in **segments**, each a straight line to a target in a number of passes, which a table at `$FF1D` gives for each time setting from 0 to 63.
 
-1. The step of a segment comes from two further tables, which approximate the division of the distance by the number of passes. The value is held at the target if it arrives early, and set to it in the last pass.
+1. The step of a segment comes from two further tables, which approximate the division of the distance by the number of passes. The value is held at the target if it arrives early, and set to it in the last pass. The step is a signed number of 16 bits, so that one of 128 or more has the wrong sign. It then usually overflows, on which the value goes straight to the target.
 
-1. A release is one segment to 0 in the time T4. With the *R* flag it is two: the first goes in the time T4 to half of the envelope's level less 12, and the second to 0 in the time of setting 39, which is 128 passes. The rule of the release is confirmed.
+1. The velocity of a note enters an envelope through one of two tables of 128 entries, the **linear** one at `$FA1D` and the **steep** one at `$FA9D`. The lowest bit of the envelope's velocity byte *B* selects the steep table.
+
+1. The three levels of an envelope are scaled as the note starts. With *V* the table's entry for the velocity, and *D* the byte *B* without its lowest bit, the scale is 255 − *B* + *DV*/128, in units of 1/256.
+
+1. A note on a free voice starts its envelopes from 0. Each then goes through three segments, to the scaled levels L1, L2 and L3 in the times T1, T2 and T3, and holds the last.
+
+1. The times are shortened as the note starts. T1 loses T1V × *V*/128, with *V* always from the linear table. T2 and T3 lose TK × (key − 36)/128 for keys above 36.
+
+1. A release is one segment to 0 in the time T4. With the *R* flag it is two: the first goes in the time T4 to half of the envelope's level less 12, and the second to 0 in the time of setting 39, which is 128 passes.
+
+1. Each voice has three LFOs of its own. An LFO advances once a pass, when its voice is computed, whether or not the voice sounds. It advances once more as a note starts.
+
+1. The **phase** of an LFO has 256 steps in a cycle. At a frequency setting *F* of 7 or more it advances by *F* − 6 in each pass. Below 7 it advances by one step in *F* of every seven passes, which a table at `$FF9D` selects.
+
+1. The four waveforms are functions of the phase. The triangle and saw run from −128 to 127, the square takes the values 127 and 0, and the noise is a fixed table of 256 entries at `$FD9D`.
+
+1. The **depth** of an LFO goes from 2 × L1 to 2 × L2, by the delay setting at each turn of its voice. The first step thus comes up to 96 ms after the note starts.
+
+1. The output of an LFO is its waveform multiplied by the sum of the depth and the depth's modulation source, divided by 256 and rounded down. A negative source counts as 0.
+
+1. **Drift** is a slow wandering of an LFO's frequency, which the HUMAN flag enables. Once the depth has arrived at 2 × L2, each turn adds to the frequency the next entry of a table at `$FE9D`, which is −1, 0 or 1. A delay of 0 with L1 below L2 never arrives, so that there is then no drift.
+
+1. The phase and the place in the table of drift survive from one note of a voice to the next. The frequency and depth are set anew by each note, and the RESET flag sets the phase to 0.
+
+1. Velocity as a modulation source is the velocity of the note itself, unchanged. The source VEL-X is its entry in the steep table.
 
 1. The level of a voice is twice the value of its fourth envelope, multiplied by the volume controller and by the program's final level. The table at `$F91D` turns it into the byte written.
 
@@ -241,17 +269,12 @@
 
 1. Do we reproduce the lengthening of a pass as voices sound? SQ8L has a fixed rate of 83.59 Hz.
 1. How does the length of a pass depend on the program, and on the sequencer?
-1. Do LFOs advance once a pass, as envelopes do, or in a different firmware task at a different rate? One part of the work is done for a single voice in each pass, and so comes round every 96 ms. Is it the delay of the LFOs?
 1. Is there an audible lag between the filter and the amplifier, whose steps are 20 µs apart, and the pitch and volume, which come up to 3 ms before or after?
 1. How is the delay from a MIDI note to its oscillators' start made up? It was 2.2 to 4.5 ms over 150 single notes on the OS's first program.
-1. Are LFOs per voice or shared, and what state survives from one note to the next?
-1. Where does the firmware's random number come from, and how is it seeded for a test?
-1. How does the firmware steal voices, and does it click?
+1. How does the firmware steal voices, and does it click? The envelopes of a stolen voice seem to go on from their values, unless a flag of the program sets them to 0.
 1. How are layers and splits handled, given that a plugin instance has one program?
 1. What timing tolerance is inaudible, and how do we find out?
-1. How much of `Env`, `Lfo` and `ModFollower` already agrees with the ROM?
-1. What is the firmware's velocity curve? The cutoff of SQ-BRS follows velocity. SQ8L's agrees with the OS's up to a velocity of 64 and at 127, but is 3 steps lower at 80 and 7 lower at 100 and 112.
-1. Why is the third oscillator of MALLET quieter in the OS than in SQ8L as it decays? Two modulations from the same envelope set its volume.
+1. How much of `ModFollower` already agrees with the ROM?
 
 ### The DOC
 
@@ -284,6 +307,7 @@
 ### The voice circuit
 
 1. Is the CEM3379's stage the same as the CEM3372's, on which our transconductor is based?
+1. Is each filter stage a tanh, a tanh with some asymmetry, or a circuit of transistors? In the netlist, transistor stages distort more than the tanh: 2.9% against 1.6%, for a sine of 90 mV peak at half the cutoff, without resonance. The parameters of the transistors are guessed.
 1. What is the scale of the tanh? The data sheet gives distortion at one level, and does not state the frequency or resonance of the test.
 1. Where are the internal gains and attenuators, given a passband gain of 7.5 and an output swing of 5 V?
 1. How does the resonance amplifier saturate? With a linear one, the netlist's pitch of oscillation falls to 0.6 of the cutoff at 5 V, while the data sheet equates the two. A limit of 25 to 50 mV on the feedback keeps the pitch within 10%.
