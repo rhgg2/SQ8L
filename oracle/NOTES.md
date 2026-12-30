@@ -14,7 +14,7 @@ evidence stays here.
 | `firmware/firmware.py`, `tests/test_firmware.py` | boots OS 1.8 and logs its writes |
 | `firmware/rules.py`, `tests/test_rules.py` | the rules of the envelopes and LFOs, confirmed on random programs |
 | `firmware/voice.py`, `tests/test_voice.py` | the rules from the modulation sources to the bytes written, confirmed in lockstep with the OS |
-| `firmware/disassemble.py` | disassembles the ROM, and finds bytes in it |
+| `firmware/disassemble.py` | disassembles the ROM, and finds bytes and the uses of an address in it |
 | `sound/play.py`, `tests/test_sound.py` | plays the ROM's writes through the reference sound half |
 | `sound/compare.py` | the same against the SQ8L engine, with an optional variant of `sound.cpp` |
 | `sound/levels.py`, `tests/test_engines.py` | the OS's levels, cutoffs, LFOs and programs against the SQ8L engine's |
