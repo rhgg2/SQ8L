@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
@@ -22,6 +23,11 @@ DATA_SLIDER, PEDAL, PITCH_WHEEL, MOD_WHEEL, BATTERY = range(5)
 
 # What the OS sends the keyboard processor to have it calibrate, and the reply that it is done.
 CALIBRATE, CALIBRATED = 0xfd, 0xff
+
+# The OS's ENABLE setting on its MIDI page, whose last choice, KS+CT+PC+SS+SX, admits SysEx.
+MIDI_ENABLE, ENABLE_SYSEX = 0xe3, 4
+PROGRAM_SIZE = 102
+LOADING_TIME = 0.5
 
 ACCESS = np.dtype([("time", "<u8"), ("pc", "<u2"), ("address", "<u2"), ("port", "u1"), ("value", "u1"),
                    ("padding", "u1", 2)])
@@ -67,6 +73,16 @@ def read_rom(half):
         return archive.read(archive.namelist()[0])
 
 
+class Scenario(NamedTuple):
+    """A performance: a program of 102 bytes, MIDI messages as pairs of time and bytes, and a duration.
+
+    Times are in seconds from LOADING_TIME after the program is sent.
+    """
+    program: bytes
+    messages: list
+    duration: float
+
+
 class Sq80:
     """A running SQ-80 without its sound hardware. Times are in seconds from power-on."""
 
@@ -86,6 +102,14 @@ class Sq80:
     def send(self, channel, time, values):
         for value in values:
             self.library.sq80_send(self.machine, channel, round(time * MASTER_CLOCK), value)
+
+    def load_program(self, program):
+        """Starts sending the 102 bytes of a program to the OS's edit buffer, as a SysEx dump."""
+        if len(program) != PROGRAM_SIZE:
+            raise ValueError(f"a program has {PROGRAM_SIZE} bytes, not {len(program)}")
+        self.ram[MIDI_ENABLE] = ENABLE_SYSEX
+        nybbles = [nybble for byte in program for nybble in (byte & 15, byte >> 4)]
+        self.send(MIDI, self.now, [0xf0, 0x0f, 0x02, 0, 1, *nybbles, 0xf7])
 
     def watch(self, start, end):
         """Logs writes to memory from start up to end, from now on, as the port "memory"."""
@@ -118,3 +142,20 @@ class Sq80:
             return np.empty(0, ACCESS)
         source = self.library.sq80_log(self.machine)
         return np.frombuffer(ctypes.string_at(source, length * ACCESS.itemsize), ACCESS)
+
+
+def reference_stream(library, scenario):
+    """The writes to the DOC and the DAC in a scenario, with times in master clocks from its start."""
+    machine = Sq80(library)
+    machine.boot()
+    machine.load_program(scenario.program)
+    start = round((machine.now + LOADING_TIME) * MASTER_CLOCK)
+    end = start + round(scenario.duration * MASTER_CLOCK)
+    for time, message in scenario.messages:
+        machine.send(MIDI, start / MASTER_CLOCK + time, message)
+    machine.run_until(end / MASTER_CLOCK)
+    log = machine.log()
+    written = np.isin(log["port"], [PORTS.index("doc"), PORTS.index("dac")])
+    stream = log[written & (log["time"] >= start) & (log["time"] < end)]
+    stream["time"] -= start
+    return stream

@@ -2,6 +2,10 @@
 
 **This is the dated log of design decisions, newest first.**
 
+- **2026-12-30** — The program of a scenario reaches the OS as a SysEx dump to its edit buffer.
+  Writing it into a slot of the internal bank in memory plays the same notes, but the dump could
+  also be sent to a real SQ-80. The cost is that a scenario has one program.
+
 - **2026-12-30** — The release of a note is compared between the engines by playing it twice,
   released and held, and taking the difference in level. The two are identical up to the release, so
   most of the beating between oscillators cancels. This needs a performance which repeats exactly,

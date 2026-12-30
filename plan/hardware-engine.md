@@ -25,15 +25,13 @@ building of the engine.
 
 ## Landed  (newest first; prune below ~4)
 
+- 2026-12-30 oracle: load our own programs by SysEx, and hash reference streams (§ The firmware oracle)
 - 2026-12-30 oracle: measure releases against the held note, and compare cutoffs (§ Evidence)
 - 2026-12-30 oracle: compare the OS's envelopes and levels with SQ8L's (§ The control half)
 - 2026-12-30 oracle: open the voice amplifier at 0.22 V, linear above (§ The voice circuit)
-- 2026-12-30 oracle: play the ROM's write stream through a reference sound half (§ Rates)
 
 ## Queued (current phase)
 
-2. Load a program of our choosing into the OS, by SysEx if it will take it. Then record the write
-   stream of a scenario, and keep its hash as a test. (§ The firmware oracle)
 3. With programs which isolate one LFO each, find at what rate and in which firmware task they advance,
    and compare them with `src/engine/Lfo.cpp`. Confirm the rules of the envelopes before the release too.
    In the same way, find the firmware's velocity curve, and why MALLET's third oscillator is quieter than SQ8L's.

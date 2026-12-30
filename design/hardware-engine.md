@@ -28,6 +28,10 @@
 
 1. A **scenario** is a program, a script of timed MIDI events and a duration. The **reference stream** of a scenario is the write stream which the firmware oracle logs for it.
 
+1. The program of a scenario is sent to the OS as a SysEx dump of a single program, with the OS set to admit SysEx. It arrives in the edit buffer, and the notes which follow play it.
+
+1. A scenario starts 0.5 s after its program is sent. The times of its MIDI events, and of the writes in its reference stream, are counted from there.
+
 1. The ROM is supplied by the developer, as `SQ8L.dll` is for the existing tests. The repository holds hashes of reference streams.
 
 ## The control half
@@ -228,7 +232,6 @@
 
 ### The firmware oracle
 
-1. How do we load a program: by SysEx, or by placing it in RAM?
 1. Do OS 1.3, 1.7 and 1.8 differ in sound, and does the ESQ-1's 3.5?
 1. Which scenarios are enough? Could they be generated at random until every branch of the firmware's voice code is reached?
 1. Is it proper to publish hashes, or full reference streams, produced by the ROM?

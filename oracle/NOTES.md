@@ -30,6 +30,7 @@ apart from `$4070`. `firmware.py` can log the writes to a range of memory, with 
 | Address | What is there |
 |---|---|
 | `$853D`, `$F6F8` | IRQ and FIRQ handlers |
+| `$952D` | receives a SysEx message, after its `F0 0F` |
 | `$83F3` | switch to the next task; the tasks are cooperative |
 | `$86D2` | asks the keyboard processor to calibrate, and waits for a byte of `$C0` or more |
 | `$EA4D` | the voice loop, which runs service passes without a timer |
@@ -49,6 +50,9 @@ The four envelopes of a voice are 18 bytes apart from `Y`. In each, bytes 10 and
 the step, 14 the target, 15 and 16 the passes left, and 26 is T4 with the *R* flag in bit 7. The factory
 programs are at `$3000` in the low ROM: 40 of 102 bytes, in the format of SysEx without its nybbles.
 
+In RAM, the edit buffer is at `$0D30` and the internal bank at `$1010`, both in the format of the factory
+programs. `$E3` is the ENABLE setting of the MIDI page, from 0 for `KEYS` to 4 for `KS+CT+PC+SS+SX`.
+
 The DAC addresses are `$68F0` filter, `$68E8` resonance, `$68D8` pan and `$68B8` level, plus the voice.
 The header comment of MAME's `esq1.cpp` exchanges the last two; its code is right. MAME also labels
 the converter's battery input 5, while the OS reads it at 4.
@@ -60,6 +64,19 @@ the converter's battery input 5, while the OS reads it at 4.
 Read from the digital schematic. `CPUE` follows the DOC's `CAS`, and `U11A` holds it through a cycle
 addressed to the DOC. That `CAS` pulses twice in a slot is inferred, from the 2 MHz grade of the
 processor and MAME's clock.
+
+### Loading a program
+
+1. The OS ignores SysEx after our boot, as its ENABLE setting is then 3. `firmware.py` sets it to 4 in memory.
+1. A dump of one program then reaches the edit buffer in 65 ms, and the OS shows its WRITE PROGRAM page. The
+   bytes are stored as they come: no check of them was seen in the code.
+1. MALLET sent so plays a held note with the same values as the MALLET of the ROM. The page and the edited program
+   do not slow the passes: over 8 s of BELTOM, MALLET and FLOON, with 0, 1 and 8 notes, the mean length of a pass
+   was within 0.001 ms of that for the same program in the bank.
+1. Writing a program over the edit buffer in memory has no effect, as the voices go on reading the bank. Writing it
+   over a slot of the bank, and selecting that by a program change, does work.
+1. In one trial a program change sent 0.5 s after a dump was ignored, and the dumped program played on. A scenario
+   which changes program will need the bank.
 
 ### The wave ROM bank
 
