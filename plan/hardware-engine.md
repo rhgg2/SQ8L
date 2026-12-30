@@ -24,18 +24,18 @@ building of the engine.
 
 ## Landed  (newest first; prune below ~4)
 
+- 2026-12-30 oracle: compare the OS's envelopes and levels with SQ8L's (§ The control half)
 - 2026-12-30 oracle: open the voice amplifier at 0.22 V, linear above (§ The voice circuit)
 - 2026-12-30 oracle: play the ROM's write stream through a reference sound half (§ Rates)
 - 2026-12-30 oracle: run the SQ-80's OS ROM and log its writes (§ The firmware oracle)
-- 2026-12-30 oracle: model the CEM3379 filter in ngspice (§ The circuit oracle)
 
 ## Queued (current phase)
 
-1. Explain the endings of FLOON and MALLET, the two programs whose last note falls at a different
-   rate from SQ8L's. Set the level codes in the ROM's log beside the levels SQ8L computes. This
-   separates the envelopes from the sound half. (§ Evidence)
+1. Explain the endings of FLOON and MALLET, whose levels agree with SQ8L's. Measure the fall in a way which
+   beating does not upset, and see whether FLOON's difference survives. Then compare the filter's cutoff in
+   the two engines through MALLET's release. (§ Evidence)
 2. Load a program of our choosing into the OS, by SysEx if it will take it. Then record the write
    stream of a scenario, and keep its hash as a test. (§ The firmware oracle)
-3. With programs which isolate one envelope or LFO each, find at what rate and in which firmware task
-   they advance, and compare them with `src/engine/Env.cpp` and `src/engine/Lfo.cpp`.
+3. With programs which isolate one LFO each, find at what rate and in which firmware task they advance,
+   and compare them with `src/engine/Lfo.cpp`. Confirm the rules of the envelopes before the release too.
    (§ The control half)

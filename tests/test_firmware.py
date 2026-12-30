@@ -9,10 +9,15 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle" / "firmware"))
-from firmware import MASTER_CLOCK, MIDI, MOD_WHEEL, Sq80, load_library
+from firmware import MASTER_CLOCK, MIDI, MOD_WHEEL, Sq80, load_library, read_rom
 
 PITCH, VOLUME, CONTROL, TABLE, ENABLE, CONVERTER = 0x00, 0x40, 0xa0, 0xc0, 0xe1, 0xe2
 FILTER, RESONANCE, PAN, LEVEL = 0xf0, 0xe8, 0xd8, 0xb8
+
+# The first voice's envelope 4 in memory: its value in two bytes, its ticks left, and its T4 with the R flag.
+ENVELOPE_VALUE, ENVELOPE_TICKS, ENVELOPE_T4 = 0x40b0, 0x40b5, 0x40c0
+TIME_TABLE, SLOPE_TABLE, STEP_TABLE = 0xff1d, 0xfb9d, 0xfc9d
+SEGMENT_START = 0xefb1
 
 failures = 0
 library = load_library()
@@ -28,6 +33,7 @@ def play(keys, held=1.0, released=0.5, program=0):
     """Boots, holds the keys together, and returns the machine with the times of press and release."""
     machine = Sq80(library)
     machine.boot()
+    machine.watch(ENVELOPE_VALUE, ENVELOPE_T4 + 1)
     if program:
         machine.send(MIDI, machine.now, [0xc0, program])
         machine.run_until(machine.now + 0.5)
@@ -103,6 +109,52 @@ registers = dict(zip(doc["address"].tolist(), doc["value"].tolist()))
 chips = [registers[TABLE + slot] >> 7 for slot in range(24)]
 ahead = [registers[CONTROL + slot] >> 7 == chips[(slot + 1) % 24] for slot in range(24)]
 check("control bit 7 is written a slot ahead", all(ahead) and set(chips) == {0, 1}, f"{sum(ahead)} of 24")
+
+rom = read_rom("high")
+
+
+def word(address):
+    return int.from_bytes(rom[address - 0x8000:address - 0x7ffe], "big")
+
+
+def segment(value, target, time):
+    """The values written as an envelope goes to its target in a time of 0 to 63; they have 8 fractional bits."""
+    distance = target - (value >> 8)
+    entry = rom[SLOPE_TABLE - 0x8000 + abs(distance)] - time
+    step = word(STEP_TABLE + 2 * ((entry + 64) % 128 - 64))  # the table runs from -64 to 63
+    for _ in range(word(TIME_TABLE + 2 * time)):
+        if distance:
+            value += step if distance > 0 else -step
+            if ((value >> 8) - target) * distance > 0:
+                value = target << 8
+            yield value
+    yield target << 8
+
+
+def release_of(value, time, two_part):
+    if two_part:
+        halfway = (value >> 9) - 12
+        yield from segment(value, halfway, time)
+        value, time = halfway << 8, 39
+    yield from segment(value, 0, time)
+
+
+for name, program, two_part in (("MALLET", 1, True), ("FLOON", 5, True), ("HUSH", 6, False)):
+    machine, press, release = play([67], held=0.9, released=5, program=program)
+    memory = machine.written("memory")
+    t4 = int(at(memory, ENVELOPE_T4)["value"][-1])
+    started = (memory["pc"] == SEGMENT_START) & (memory["time"] > release * MASTER_CLOCK)
+    start = np.flatnonzero(started)[0]
+
+    def values(part):
+        pairs = [at(part, ENVELOPE_VALUE + i)["value"].astype(int) for i in range(2)]
+        return ((pairs[0] ^ 0x80) - 0x80 << 8 | pairs[1]).tolist()
+
+    expected = list(release_of(values(memory[:start])[-1], t4 & 0x3f, two_part))
+    found = values(memory[start:])
+    check(f"{name}'s release is in {1 + two_part} part{'s' * two_part}", t4 >> 7 == two_part, f"T4 is ${t4:02X}")
+    check(f"the values of {name}'s release are as predicted", len(found) > 40 and found == expected,
+          f"{len(found)} from {expected[0] / 256:.1f} to {expected[-1] / 256:.1f}")
 
 print(f"{failures} failed")
 sys.exit(failures > 0)

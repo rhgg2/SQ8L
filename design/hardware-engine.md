@@ -50,6 +50,18 @@
 
 1. All arithmetic is in integers of the firmware's widths. The firmware's own tables, such as the 128-entry tables at `$F99D` for oscillator volume and at `$F91D` for level, give the values written.
 
+1. The rules of the control half are read from the code of the ROM, and stated here in our own terms. The control half is written from these statements.
+
+1. A rule is **confirmed** when it predicts, pass by pass, the values which the ROM holds in memory as it runs.
+
+1. The value of an envelope has 8 fractional bits. It moves in **segments**, each a straight line to a target in a number of passes, which a table at `$FF1D` gives for each time setting from 0 to 63.
+
+1. The step of a segment comes from two further tables, which approximate the division of the distance by the number of passes. The value is held at the target if it arrives early, and set to it in the last pass.
+
+1. A release is one segment to 0 in the time T4. With the *R* flag it is two: the first goes in the time T4 to half of the envelope's level less 12, and the second to 0 in the time of setting 39, which is 128 passes. The rule of the release is confirmed.
+
+1. The level of a voice is twice the value of its fourth envelope, multiplied by the volume controller and by the program's final level. The table at `$F91D` turns it into the byte written.
+
 ## The DOC
 
 1. The DOC turns its register writes into one output level per oscillator slot, at the chip's own clock.
@@ -116,7 +128,7 @@
 
 1. The gain of the amplifier is linear in its control voltage, from nothing at a threshold of 0.22 V to its full value at 5 V. Around the threshold the line passes smoothly into an exponential, which falls by 80 dB in 0.2 V.
 
-1. The lowest level which the OS writes is 9, or 0.18 V. This is just below the threshold, so that a voice at that level is silent.
+1. The lowest level which the OS writes in play is 9, or 0.18 V. This is just below the threshold, so that a voice at that level is silent.
 
 1. The pan follows the chip's control curves, which are linear in the middle and exponential towards the ends.
 
@@ -226,7 +238,7 @@
 
 1. Do we reproduce the lengthening of a pass as voices sound? SQ8L has a fixed rate of 83.59 Hz.
 1. How does the length of a pass depend on the program, and on the sequencer?
-1. Do envelopes and LFOs advance once a pass, or in a different firmware task at a different rate? One part of the work is done for a single voice in each pass, and so comes round every 96 ms. Is it the delay of the LFOs?
+1. Do LFOs advance once a pass, as envelopes do, or in a different firmware task at a different rate? One part of the work is done for a single voice in each pass, and so comes round every 96 ms. Is it the delay of the LFOs?
 1. Is there an audible lag between the filter and the amplifier, whose steps are 20 µs apart, and the pitch and volume, which come up to 3 ms before or after?
 1. How is the delay from a MIDI note to its oscillators' start made up? It was 2.2 to 4.5 ms over 150 single notes on the OS's first program.
 1. Are LFOs per voice or shared, and what state survives from one note to the next?
@@ -235,7 +247,6 @@
 1. How are layers and splits handled, given that a plugin instance has one program?
 1. What timing tolerance is inaudible, and how do we find out?
 1. How much of `Env`, `Lfo` and `ModFollower` already agrees with the ROM?
-1. Do we disassemble the ROM, or infer its behaviour from streams alone?
 
 ### The DOC
 
@@ -277,10 +288,14 @@
 1. How do the input levels of the ESQ-1 and SQ-80 differ, and is that why the ESQ-1 is said to have more punch?
 1. Is SQ8L's compression at the top of the range a property of the chip driven past its rating, or of how it was measured?
 1. What are the pan curves, and how do the two sides sum at the centre?
-1. How much does the amplifier's threshold vary between chips? The data sheet gives 30 to 140 mV for the voltage of least gain. It also puts the gain at 0.2 V at about −20 dB, where our curve has −56 dB. The support for our curve is that SQ8L's level curve, once the OS table is divided out, is a line in the control voltage to a correlation of 0.9995. How was SQ8L's curve obtained?
+1. What is the gain of the amplifier at 0.2 V, where the exponential part of its curve meets the line? Our curve has −56 dB, fitted to SQ8L, and the data sheet has about −20 dB. The two differ most in the quiet ends of notes.
+   - *For the lower gain*: SQ8L's level curve, once the OS table is divided out, is a line in the control voltage to a correlation of 0.9995, and it heads for zero at 0.22 V.
+   - *For the lower gain*: the OS halts the oscillators of a released voice at a level of 0.18 V. By the data sheet the voice would be cut off there at about −29 dB, which should be audible.
+   - *Against it*: the data sheet is for the chip itself, and we do not know how SQ8L's curve was obtained.
+1. How much does the amplifier's threshold vary between chips? The data sheet gives 30 to 140 mV for the voltage of least gain.
 1. Does the amplifier leak when closed, and does the control voltage thump?
 1. How far does cutoff drift with temperature?
-1. Does the tuning line through 160 kΩ mean that the OS calibrates each filter at power-up?
+1. Does the OS calibrate each filter at power-up, through the tuning line of 160 kΩ? Rainer Buchty describes a hidden function which does so on request, and says that the result keeps the filter from oscillating.
 1. Which patents, die photographs or recreated chips can tell us more about the CEM3379?
 1. How is the loop solved: a fixed number of iterations, a table, or a wave digital filter?
 
@@ -311,7 +326,7 @@
 ### Evidence
 
 1. Where the reference renderer and SQ8L differ, which is right? `oracle/sound/compare.py` compares them on the OS's first eight programs, by the level of each octave relative to the total, in the held chord without its first 0.1 s. Most programs agree to about 3 dB in every octave. The reference renderer has FLOON 5 to 13 dB darker above 1 kHz, CLIOPE 7 dB weaker from 4 to 8 kHz, and MALLET 4 to 7 dB stronger above 250 Hz.
-1. Two releases differ too. In 0.8 s the last note of the phrase falls 19 dB for FLOON, against 32 dB in SQ8L, and 17 dB for MALLET, against 13 dB. BELTOM, HAUNT, SQ-BRS and CLIOPE agree to 2 dB. Do the two come from the envelopes?
+1. Two releases differ too. In 0.8 s the last note of the phrase falls 19 dB for FLOON, against 32 dB in SQ8L, and 17 dB for MALLET, against 13 dB. BELTOM, HAUNT, SQ-BRS and CLIOPE agree to 2 dB. The levels of the two engines agree throughout, once SQ8L's lower final level is allowed for, so the cause lies after the level. Is FLOON's difference only the beating of its oscillators, and MALLET's the closing of its filter?
 1. Which recordings of a real SQ-80 can we find, with a known program and notes, and no effects?
 1. Chris Hülsbeck made a direct comparison of an SQ-80 and SQ8L. Can its programs be identified?
 1. Would the owners mentioned on upstream issue 41, or Rainer Buchty himself, help with measurements?

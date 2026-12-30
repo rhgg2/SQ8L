@@ -1,4 +1,5 @@
 // The digital half of an SQ-80, which runs the OS ROM and logs its accesses to the sound hardware.
+// Writes to a range of memory can be logged too.
 //
 // Time is in cycles of the 8 MHz master clock. Built and called by firmware.py.
 #include <cstring>
@@ -13,7 +14,7 @@ namespace
 // A CPU cycle is half of a DOC slot.
 constexpr uint64_t cycleTime = 4;
 
-enum Port : uint8_t { docWrite, docRead, dacWrite, midiOut, panelOut, diskWrite, diskRead, unmapped };
+enum Port : uint8_t { docWrite, docRead, dacWrite, midiOut, panelOut, diskWrite, diskRead, unmapped, memoryWrite };
 
 // One access: its time is the end of the bus cycle, and pc is the instruction which made it.
 struct Access
@@ -69,6 +70,8 @@ public:
     void write(uint16_t address, uint8_t value)
     {
         passCycle(isDoc(address));
+        if (address >= watchStart && address < watchEnd)
+            record(memoryWrite, address, value);
         if (address < 0x2000)
             ram[address] = value;
         else if (address >= 0x4000 && address < 0x6000)
@@ -109,6 +112,7 @@ public:
     uint8_t ram[0x2000] = {};
     // The DOC's converter reads one of eight controls, selected by the ROM bank lines.
     uint8_t controls[8] = {};
+    uint16_t watchStart = 0, watchEnd = 0;
 
 private:
     uint8_t romLow[0x8000];
@@ -186,6 +190,7 @@ uint16_t sq80_instruction(const Machine* m) { return m->cpu.instruction; }
 uint8_t* sq80_ram(Machine* m) { return m->ram; }
 uint8_t* sq80_controls(Machine* m) { return m->controls; }
 void sq80_set_input_pins(Machine* m, uint8_t pins) { m->duart.inputPins = pins; }
+void sq80_watch(Machine* m, uint16_t start, uint16_t end) { m->watchStart = start; m->watchEnd = end; }
 size_t sq80_log_length(const Machine* m) { return m->log.size(); }
 const Access* sq80_log(const Machine* m) { return m->log.data(); }
 

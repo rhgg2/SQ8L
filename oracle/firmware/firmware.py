@@ -15,7 +15,7 @@ ROMS = HERE.parent.parent / "original" / "sq80" / "rom"
 
 MASTER_CLOCK = 8_000_000
 MIDI, PANEL = 0, 1
-PORTS = ("doc", "doc read", "dac", "midi out", "panel out", "disk", "disk read", "unmapped")
+PORTS = ("doc", "doc read", "dac", "midi out", "panel out", "disk", "disk read", "unmapped", "memory")
 
 # The inputs of the DOC's converter, as positions in Sq80.controls.
 DATA_SLIDER, PEDAL, PITCH_WHEEL, MOD_WHEEL, BATTERY = range(5)
@@ -49,6 +49,7 @@ def load_library():
         "sq80_ram": ([machine], ctypes.POINTER(byte)),
         "sq80_controls": ([machine], ctypes.POINTER(byte)),
         "sq80_set_input_pins": ([machine, byte], None),
+        "sq80_watch": ([machine, ctypes.c_uint16, ctypes.c_uint16], None),
         "sq80_log_length": ([machine], ctypes.c_size_t),
         "sq80_log": ([machine], machine),
         "sq80_send": ([machine, ctypes.c_int, time, byte], None),
@@ -85,6 +86,10 @@ class Sq80:
     def send(self, channel, time, values):
         for value in values:
             self.library.sq80_send(self.machine, channel, round(time * MASTER_CLOCK), value)
+
+    def watch(self, start, end):
+        """Logs writes to memory from start up to end, from now on, as the port "memory"."""
+        self.library.sq80_watch(self.machine, start, end)
 
     def run_until(self, time):
         if not self.library.sq80_run_until(self.machine, round(time * MASTER_CLOCK)):

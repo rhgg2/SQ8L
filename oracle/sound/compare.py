@@ -22,6 +22,7 @@ from firmware import load_library
 
 ROOT = HERE.parent.parent
 RATE = 48000
+BLOCK = 256
 SECONDS = 4.4
 NAMES = ("BELTOM", "MALLET", "HAUNT", "SQ-BRS", "TOMTWO", "FLOON", "HUSH", "CLIOPE")
 FACTORY_BANK = 384  # where SQ8L keeps the SQ-80's factory programs
@@ -48,20 +49,24 @@ def load_port():
         subprocess.run(["c++", "-shared", "-o", built, *objects], check=True)
         library = ctypes.CDLL(str(built))
     library.port_play.restype = None
-    library.port_play.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
-                                  ctypes.c_void_p]
+    library.port_play.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                  ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    library.port_is_program.restype = ctypes.c_bool
+    library.port_is_program.argtypes = [ctypes.c_int, ctypes.c_char_p]
     return library
 
 
-def play_port(library, program):
+def play_port(library, program, phrase=PHRASE):
+    """Returns the audio, and the greatest level of any voice at the end of each BLOCK samples."""
     events = sorted((round((start + end) * RATE), status, key, velocity)
-                    for start, length, keys in PHRASE for key in keys
+                    for start, length, keys in phrase for key in keys
                     for end, status, velocity in ((0, 0x90, 100), (length, 0x80, 0)))
     rows = np.array(events, np.int32)
     channels = np.zeros((2, round(SECONDS * RATE)), np.float32)
-    library.port_play(program, rows.ctypes.data, len(rows), channels.shape[1], channels[0].ctypes.data,
-                      channels[1].ctypes.data)
-    return channels.T.astype(float)
+    levels = np.empty(-(-channels.shape[1] // BLOCK), np.int32)
+    library.port_play(program, rows.ctypes.data, len(rows), channels.shape[1], BLOCK, channels[0].ctypes.data,
+                      channels[1].ctypes.data, levels.ctypes.data)
+    return channels.T.astype(float), levels
 
 
 def octave_levels(audio):
@@ -96,7 +101,7 @@ def main():
         log, begin = perform(firmware, program)
         output, _ = render(renderer, log, wave_rom, begin, SECONDS)
         reference = resample_poly(output, 6, 125, axis=0)
-        sq8l = play_port(port, FACTORY_BANK + program)
+        sq8l, _ = play_port(port, FACTORY_BANK + program)
         differences = octave_levels(reference) - octave_levels(sq8l)
         print(f"{name:8}" + "".join(f"{value:7.1f}" for value in differences)
               + f"{last_fall(sq8l):9.1f}{last_fall(reference):11.1f}")

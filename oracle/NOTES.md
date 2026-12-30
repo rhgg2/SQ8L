@@ -15,6 +15,7 @@ evidence stays here.
 | `firmware/disassemble.py` | disassembles the ROM, and finds bytes in it |
 | `sound/play.py`, `tests/test_sound.py` | plays the ROM's writes through the reference sound half |
 | `sound/compare.py` | the same against the SQ8L engine, with an optional variant of `sound.cpp` |
+| `sound/levels.py`, `tests/test_engines.py` | the OS's levels and programs against the SQ8L engine's |
 | `tests/test_cpu6809.py` | our 6809 against another emulator |
 
 Each file's header has its command. The downloads are in `original/sq80/`, which git ignores: the OS
@@ -24,7 +25,7 @@ and wave ROMs, the schematics, the service manual, the CEM3379 data sheet, and M
 ## Map of OS 1.8
 
 Addresses are in the fixed upper half of the ROM. `Y` is a voice's record: eight of them, 231 bytes
-apart from `$4070`.
+apart from `$4070`. `firmware.py` can log the writes to a range of memory, with the instruction which made each.
 
 | Address | What is there |
 |---|---|
@@ -37,8 +38,16 @@ apart from `$4070`.
 | `$F1DE` | one of the four level and filter steps, for all eight voices |
 | `$F23B` | three calls for one voice in each pass, so each voice's turn is every 96 ms; purpose unknown |
 | `$EFCB` | computes a voice's level code |
+| `$EEEA`, `$EEAA` | start and release a voice's four envelopes |
+| `$EF7E` | starts a segment of an envelope |
+| `$EDCF`, `$EDEF` | one pass of a rising and of a falling envelope |
+| `$FF1D`, `$FB9D`, `$FC9D` | envelope tables: passes for a time, logarithm of a distance, step |
 | `$F91D` | table of 128: level to DAC code, from 9 to 255 |
 | `$F99D` | table of 128: oscillator volume to DOC volume |
+
+The four envelopes of a voice are 18 bytes apart from `Y`. In each, bytes 10 and 11 are the value, 12 and 13
+the step, 14 the target, 15 and 16 the passes left, and 26 is T4 with the *R* flag in bit 7. The factory
+programs are at `$3000` in the low ROM: 40 of 102 bytes, in the format of SysEx without its nybbles.
 
 The DAC addresses are `$68F0` filter, `$68E8` resonance, `$68D8` pan and `$68B8` level, plus the voice.
 The header comment of MAME's `esq1.cpp` exchanges the last two; its code is right. MAME also labels
@@ -67,6 +76,22 @@ right order, nearly all of them end in a zero byte at the end of their table.
    a line, to a correlation of 0.9995. Its threshold of 0.22 V is from a least squares fit in decibels.
 1. The slope below the threshold, 80 dB in 0.2 V, is the data sheet's. With it the gain is about
    −100 dB at 85 mV, which the data sheet gives as the voltage of least gain.
+1. The other sheets found do not settle the gain at 0.2 V. The CEM3389's repeats the CEM3379's sentence, and so
+   does Alfa's for its AS3372E, with 100 mV for 200 mV. None has a graph.
+1. A line to 0 dB at 5 V which joins smoothly to the exponential would meet it near −47 dB. A join at −20 dB
+   is a sharp corner, where the data sheet has a "slight rounded knee".
+
+### The envelopes and levels
+
+1. SQ8L converts the 40 programs in the ROM to exactly its own, with 12 of 63 taken from the final level.
+1. SQ8L's envelopes have the ROM's rule and table of times, but they divide exactly to find a step.
+1. SQ8L's levels are the ROM's scaled by its final level, to within 3 of 255, in the six programs tested.
+1. The 12 does not explain the releases of FLOON and MALLET. With SQ8L given the full final level, or the ROM
+   the reduced one, no fall changed by more than 5 dB, and neither gap closed.
+1. MALLET's single note falls 23 dB in the reference in the second after its release begins, and 17 dB in SQ8L.
+   The amplifiers account for 8 and 10 dB.
+1. FLOON's sound varies by 10 dB from one tenth of a second to the next in both engines, so its fall between
+   two windows of 50 ms is a poor measure.
 
 ### Comparisons with SQ8L
 
@@ -79,7 +104,7 @@ differences in the held sound.
 
 Agreement with SQ8L is no evidence for these, as they were fitted to it:
 
-- the threshold of the amplifier, 0.22 V;
+- the threshold of the amplifier, 0.22 V, and with it the gain of −56 dB at 0.2 V;
 - the compression of the filter's cutoff at the top of its range.
 
 ## Dead ends
@@ -95,6 +120,11 @@ Agreement with SQ8L is no evidence for these, as they were fitted to it:
 
 ## Leads
 
+- Rainer Buchty's *Inside SQ80*, at
+  `https://www.deepsonic.ch/deep/docs_manuals/ensoniq_sq-80_technical_description.pdf`, lists hidden functions
+  on RECORD with another key: FILTER recalibrates the filters, and COMPARE is an "Analog Voltage Check".
+- A recording of a note dying away on an SQ-80 would show the amplifier's gain at 0.2 V: does it fade into the
+  noise, or stop at about −30 dB?
 - Chris Hülsbeck's recording of an SQ-80 against SQ8L, `files/sq8l/SQ80vsSQ8L.mp3` on Buchty's site.
   Nobody has analysed it.
 - Upstream issue 41 has Rainer Buchty's reading of the OS listing. It mentions Ole on KvR, who probably
