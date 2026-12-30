@@ -11,8 +11,9 @@
 
 // events: count rows of sample, status, key and velocity, in order of sample
 // levels: the greatest amplifier level of any voice, 0 to 255, at the end of each block
+// cutoffs: the filter cutoff of that voice, 0 to 255
 extern "C" void port_play(int program, const int32_t* events, int count, int samples, int block, float* left,
-                          float* right, int32_t* levels)
+                          float* right, int32_t* levels, int32_t* cutoffs)
 {
     sq8l::Synth synth(48000.0f);
     synth.setProgram(program);
@@ -31,9 +32,11 @@ extern "C" void port_play(int program, const int32_t* events, int count, int sam
         if (!now.empty()) synth.processEvents(now.data(), int(now.size()));
         synth.process(left + start, right + start, length);
         const auto& amps = synth.modules().amp;
-        levels[start / block] = std::max_element(std::begin(amps), std::end(amps), [](const auto& a, const auto& b) {
+        const auto loudest = std::max_element(std::begin(amps), std::end(amps), [](const auto& a, const auto& b) {
             return a.level < b.level;
-        })->level;
+        });
+        levels[start / block] = loudest->level;
+        cutoffs[start / block] = synth.master().filter(int(loudest - std::begin(amps)), 0).cutoff;
     }
 }
 

@@ -1,6 +1,6 @@
 """Checks what design/hardware-engine.md says of the SQ8L engine beside the SQ-80's OS.
 
-Needs a C++ compiler, and the OS 1.8 ROM archives in original/sq80/rom/.
+Needs a C++ compiler, and the OS 1.8 and wave ROM archives in original/sq80/rom/.
 Usage: uv run --no-project --with numpy --with scipy python tests/test_engines.py
 """
 import sys
@@ -10,9 +10,10 @@ import numpy as np
 
 ORACLE = Path(__file__).resolve().parent.parent / "oracle"
 sys.path[:0] = [str(ORACLE / "sound"), str(ORACLE / "firmware")]
-from compare import FACTORY_BANK, NAMES, load_port
+from compare import FACTORY_BANK, HELD_NOTE, NAMES, NOTE, RATE, RELEASE, falls, load_port, play_port, play_reference
 from firmware import load_library, read_rom
-from levels import os_levels, port_levels
+from levels import os_cutoffs, os_levels, port_cutoffs, port_levels
+from sound import load_renderer, read_wave_rom
 
 PROGRAMS, PROGRAM_SIZE = 0x3000, 102  # in the low ROM
 FINAL_LEVEL = 0x58
@@ -43,6 +44,27 @@ for name in ("BELTOM", "MALLET", "SQ-BRS", "FLOON", "HUSH", "CLIOPE"):
     furthest = np.abs(port_levels(port, program, times) - expected).max()
     check(f"{name} has the OS's levels, scaled by its final level less 12", expected[0] > 50 and furthest < 6,
           f"within {furthest:.1f} of 255")
+
+# Programs whose envelopes move the filter during the note.
+for name in ("BELTOM", "MALLET", "HAUNT", "TOMTWO"):
+    program = NAMES.index(name)
+    expected = os_cutoffs(firmware, program, times)
+    furthest = np.abs(port_cutoffs(port, program, times) - expected).max()
+    check(f"{name} has the OS's cutoffs", np.ptp(expected) > 30 and furthest < 4, f"within {furthest} of 255")
+
+# FLOON's oscillators beat, which cancels if its release is measured against the same note held.
+renderer, wave_rom, program = load_renderer(), read_wave_rom(), NAMES.index("FLOON")
+added = {}
+for engine, play in (("the reference", lambda phrase: play_reference(firmware, renderer, wave_rom, program, phrase)),
+                     ("SQ8L", lambda phrase: play_port(port, FACTORY_BANK + program, phrase)[0])):
+    released, held = play(NOTE), play(HELD_NOTE)
+    before = round(RELEASE * RATE) - 100  # clear of the reach of the resampling filter
+    furthest = np.abs(released - held)[:before].max() / np.abs(held).max()
+    check(f"a held note in {engine} is the released one until the release", furthest < 1e-6, f"within {furthest:.1g}")
+    added[engine] = falls(released, held)[1]
+check("FLOON's release is the same in both engines",
+      added["SQ8L"] > 20 and abs(added["the reference"] - added["SQ8L"]) < 4,
+      ", ".join(f"{fall:.1f} dB in {engine}" for engine, fall in added.items()))
 
 print(f"{failures} failed")
 sys.exit(failures > 0)

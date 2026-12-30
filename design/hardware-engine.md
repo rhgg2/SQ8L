@@ -247,6 +247,8 @@
 1. How are layers and splits handled, given that a plugin instance has one program?
 1. What timing tolerance is inaudible, and how do we find out?
 1. How much of `Env`, `Lfo` and `ModFollower` already agrees with the ROM?
+1. What is the firmware's velocity curve? The cutoff of SQ-BRS follows velocity. SQ8L's agrees with the OS's up to a velocity of 64 and at 127, but is 3 steps lower at 80 and 7 lower at 100 and 112.
+1. Why is the third oscillator of MALLET quieter in the OS than in SQ8L as it decays? Two modulations from the same envelope set its volume.
 
 ### The DOC
 
@@ -325,8 +327,8 @@
 
 ### Evidence
 
-1. Where the reference renderer and SQ8L differ, which is right? `oracle/sound/compare.py` compares them on the OS's first eight programs, by the level of each octave relative to the total, in the held chord without its first 0.1 s. Most programs agree to about 3 dB in every octave. The reference renderer has FLOON 5 to 13 dB darker above 1 kHz, CLIOPE 7 dB weaker from 4 to 8 kHz, and MALLET 4 to 7 dB stronger above 250 Hz.
-1. Two releases differ too. In 0.8 s the last note of the phrase falls 19 dB for FLOON, against 32 dB in SQ8L, and 17 dB for MALLET, against 13 dB. BELTOM, HAUNT, SQ-BRS and CLIOPE agree to 2 dB. The levels of the two engines agree throughout, once SQ8L's lower final level is allowed for, so the cause lies after the level. Is FLOON's difference only the beating of its oscillators, and MALLET's the closing of its filter?
+1. Where the reference renderer and SQ8L differ, which is right? `oracle/sound/compare.py` compares them on the OS's first eight programs, by the level of each octave relative to the total, in the held chord without its first 0.1 s. Most programs agree to about 3 dB in every octave. The reference renderer has FLOON 5 to 13 dB darker above 1 kHz, CLIOPE 7 dB weaker from 4 to 8 kHz, and MALLET 4 to 7 dB stronger above 250 Hz. With SQ8L's oscillator volume curve in the reference renderer, FLOON is 3 dB darker from 2 to 4 kHz and within 1.2 dB above that, but still 9 dB darker from 1 to 2 kHz. MALLET is then 2 to 5 dB stronger, and CLIOPE is unchanged.
+1. Which volume curve is right for the DOC, the one measured on the Apple IIgs or SQ8L's? MALLET would tell, as an envelope takes its sustained oscillator down through the quiet end of the curve. A held note falls 26 dB in 0.8 s in the reference renderer and 21 dB in SQ8L, and the difference goes when the renderer is given SQ8L's curve.
 1. Which recordings of a real SQ-80 can we find, with a known program and notes, and no effects?
 1. Chris Hülsbeck made a direct comparison of an SQ-80 and SQ8L. Can its programs be identified?
 1. Would the owners mentioned on upstream issue 41, or Rainer Buchty himself, help with measurements?

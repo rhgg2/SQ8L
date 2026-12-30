@@ -2,6 +2,12 @@
 
 **This is the dated log of design decisions, newest first.**
 
+- **2026-12-30** — The release of a note is compared between the engines by playing it twice,
+  released and held, and taking the difference in level. The two are identical up to the release, so
+  most of the beating between oscillators cancels. This needs a performance which repeats exactly,
+  so recordings of a real SQ-80 will need another measure. A constant of the sound half is not
+  adjusted to SQ8L to close a difference found this way, since SQ8L would then be its only evidence.
+
 - **2026-12-30** — The rules of the control half are read from the code of the OS ROM and stated in
   the design doc in our own terms, and the control half is written from those statements. Each rule
   is confirmed by predicting, pass by pass, the values the ROM holds in memory. The write stream

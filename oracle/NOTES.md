@@ -15,7 +15,7 @@ evidence stays here.
 | `firmware/disassemble.py` | disassembles the ROM, and finds bytes in it |
 | `sound/play.py`, `tests/test_sound.py` | plays the ROM's writes through the reference sound half |
 | `sound/compare.py` | the same against the SQ8L engine, with an optional variant of `sound.cpp` |
-| `sound/levels.py`, `tests/test_engines.py` | the OS's levels and programs against the SQ8L engine's |
+| `sound/levels.py`, `tests/test_engines.py` | the OS's levels, cutoffs and programs against the SQ8L engine's |
 | `tests/test_cpu6809.py` | our 6809 against another emulator |
 
 Each file's header has its command. The downloads are in `original/sq80/`, which git ignores: the OS
@@ -88,10 +88,25 @@ right order, nearly all of them end in a zero byte at the end of their table.
 1. SQ8L's levels are the ROM's scaled by its final level, to within 3 of 255, in the six programs tested.
 1. The 12 does not explain the releases of FLOON and MALLET. With SQ8L given the full final level, or the ROM
    the reduced one, no fall changed by more than 5 dB, and neither gap closed.
-1. MALLET's single note falls 23 dB in the reference in the second after its release begins, and 17 dB in SQ8L.
-   The amplifiers account for 8 and 10 dB.
-1. FLOON's sound varies by 10 dB from one tenth of a second to the next in both engines, so its fall between
-   two windows of 50 ms is a poor measure.
+1. SQ8L's cutoffs are the ROM's to within 3 of 255 in BELTOM, MALLET, HAUNT and TOMTWO, whose envelopes move them.
+
+### The endings of FLOON and MALLET
+
+1. FLOON's sound varies by several decibels from one tenth of a second to the next in both engines, as two of its
+   oscillators beat. The difference first seen, 19 dB against 32 dB, was between two windows of 50 ms.
+1. `sound/compare.py` now plays a note twice, released and held, and compares the two. They are identical up to the
+   release, so most of the beating cancels. This works only where a performance can be repeated exactly.
+1. By that measure the release takes 31 dB from FLOON in 0.8 s in the reference, and 33 dB in SQ8L. Its filter is
+   fully open throughout.
+1. MALLET's filter does not close. The release takes its cutoff from 97 up to 146, and SQ8L's from 99 to 146.
+1. MALLET differs while held. After its first moments the sound is mostly its first oscillator, whose volume falls
+   with an envelope. The OS's volumes for it are SQ8L's to within a few steps, but the curves which follow differ.
+   At DOC volumes of 28 and 23 the Apple IIgs curve gives −37 and −53 dB, and SQ8L's −30 and −37 dB.
+1. Giving `sound.cpp` SQ8L's curve settled it. Entry 2*n* of `kDocLevelTable`, divided by entry 254, was used at the
+   DOC volume which the table at `$F99D` has for *n*. The held note then fell 21.4 dB in place of 26.3, against 20.8
+   in SQ8L, and the released note kept within about 1 dB of SQ8L's for 1.4 s.
+1. In MALLET the OS puts oscillators 1, 2 and 3 of the program in the second, third and first slots of the voice.
+   Volumes must be paired so when they are compared with SQ8L's.
 
 ### Comparisons with SQ8L
 
